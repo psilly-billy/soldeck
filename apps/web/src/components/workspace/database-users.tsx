@@ -1,13 +1,23 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
-import { iamUserGrantSql } from '@soldeck/core';
-import type { AdminMutationRecord, AdminMutationResult, SecretRollout } from '../../../../../packages/core/src/database-admin';
+import { databaseEngineLabel, type DatabaseEngine } from '../../../../../packages/core/src/database-engines';
+import {
+  MYSQL_USER_NAME_MAX,
+  databaseUserToCreate,
+  defaultAdminUser,
+  iamUserGrantSql,
+  isSystemDatabaseObjectName,
+  type AdminMutationRecord,
+  type AdminMutationResult,
+  type DatabaseUserType,
+  type SecretRollout,
+} from '../../../../../packages/core/src/database-admin';
 import { Sensitive, SensitiveServiceAccount } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
-import { sendWithOverrides } from '@/lib/api';
+import { errorMessage, sendWithOverrides } from '@/lib/api';
 import { describeSecretRollout, userRequiresConfirmation } from './database-manage-model';
 import type { WorkspaceResource } from './model';
 import { Field, InlineAlert } from './primitives';
@@ -20,9 +30,10 @@ const userTypes = [
   ['CLOUD_IAM_SERVICE_ACCOUNT', 'IAM service account'],
 ] as const;
 
-export function Users({ url, data, environmentName, protectionTier, isManaged, busy, mutate, reportAdminResult, secrets, iamAuthEnabled }: {
+export function Users({ url, data, engine = 'postgres', environmentName, protectionTier, isManaged, busy, mutate, reportAdminResult, secrets, iamAuthEnabled }: {
   url: string;
   data: DatabaseUser[];
+  engine?: DatabaseEngine;
   environmentName?: string;
   protectionTier?: 'standard' | 'protected' | null;
   isManaged: boolean;
@@ -37,6 +48,7 @@ export function Users({ url, data, environmentName, protectionTier, isManaged, b
   const [password, setPassword] = useState('');
   const [secretId, setSecretId] = useState('');
   const [confirmation, setConfirmation] = useState('');
+  const [formError, setFormError] = useState('');
   const [cutoverStrategy, setCutoverStrategy] = useState<'managed_maintenance' | 'manual_maintenance'>('managed_maintenance');
   const [maintenanceAcknowledged, setMaintenanceAcknowledged] = useState(false);
   const [savedSecret, setSavedSecret] = useState<{
@@ -53,6 +65,8 @@ export function Users({ url, data, environmentName, protectionTier, isManaged, b
   const [editing, setEditing] = useState<DatabaseUser | null>(null);
   const [deleting, setDeleting] = useState<DatabaseUser | null>(null);
   const builtIn = type === 'BUILT_IN';
+  const isMysql = engine === 'mysql';
+  const adminUser = defaultAdminUser(engine);
   const authenticationAvailable = builtIn || iamAuthEnabled !== false;
   const effectiveSecretId = isManaged ? secretId : '';
   const needsConfirmation = userRequiresConfirmation({
@@ -79,12 +93,22 @@ export function Users({ url, data, environmentName, protectionTier, isManaged, b
     setEditing(user);
     setName(user?.name ?? '');
     setType(user?.type ?? 'BUILT_IN');
+    setFormError('');
     clearCredentials();
   }
 
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!readyCredentials || !readyCutover || !authenticationAvailable || (needsConfirmation && (!environmentName || confirmation !== environmentName))) return;
+    if (!editing) {
+      try {
+        databaseUserToCreate(name.trim(), type as DatabaseUserType, engine);
+      } catch (failure) {
+        setFormError(errorMessage(failure, 'Enter a valid database user name.'));
+        return;
+      }
+    }
+    setFormError('');
     const body = {
       name: name.trim(), type,
       ...(editing?.host ? { host: editing.host } : {}),
@@ -139,7 +163,7 @@ export function Users({ url, data, environmentName, protectionTier, isManaged, b
                 {grantRole === user.name ? 'Hide SQL GRANTs' : 'SQL GRANTs'}
               </Button>
             )}
-            {user.name.toLowerCase() !== 'postgres' && !/^(cloudsql|pg_)/i.test(user.name) &&
+            {!isSystemDatabaseObjectName(user.name, engine) &&
               !['CLOUD_IAM_GROUP_USER', 'CLOUD_IAM_GROUP_SERVICE_ACCOUNT'].includes(user.type) &&
               <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setDeleting(user)}>Delete</Button>}
           </div>
@@ -149,7 +173,7 @@ export function Users({ url, data, environmentName, protectionTier, isManaged, b
         <div className="grid gap-2.5 rounded-lg border border-border bg-muted/20 p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-medium text-foreground">
-              PostgreSQL permissions for{' '}
+              {databaseEngineLabel(engine)} permissions for{' '}
               <code className="font-mono">
                 {grantRole.includes('gserviceaccount.com')
                   ? <SensitiveServiceAccount email={grantRole} />
@@ -172,9 +196,19 @@ export function Users({ url, data, environmentName, protectionTier, isManaged, b
               : <>This is an External Database. Ensure <code className="font-mono">{grantRole.includes('gserviceaccount.com') ? <SensitiveServiceAccount email={grantRole} /> : <Sensitive value={grantRole} what="database user" />}</code> has <code className="font-mono">roles/cloudsql.instanceUser</code> in GCP IAM before connecting.</>}
           </p>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Run these statements once in your target database as <code className="font-mono">postgres</code>. Note: <code className="font-mono">ALTER DEFAULT PRIVILEGES FOR ROLE</code> only applies to future tables created by that owner role — replace <code className="font-mono">&quot;postgres&quot;</code> if a separate migration role creates your tables.
+            {isMysql ? (
+              <>Run this statement once as a Built-in user of this database (a new MySQL database has no <code className="font-mono">{adminUser}</code> user, and a Built-in user created here may grant permissions), replacing <code className="font-mono">&lt;DATABASE&gt;</code> with your target database name.</>
+            ) : (
+              <>Run these statements once in your target database as <code className="font-mono">{adminUser}</code>. Note: <code className="font-mono">ALTER DEFAULT PRIVILEGES FOR ROLE</code> only applies to future tables created by that owner role, so replace <code className="font-mono">&quot;{adminUser}&quot;</code> if a separate migration role creates your tables.</>
+            )}
           </p>
-          <CopyValue label={grantMode === 'migrations' ? 'SQL GRANT snippet (with schema CREATE)' : 'SQL GRANT snippet (least-privilege runtime)'} value={iamUserGrantSql(grantRole, grantMode)} sensitive="SQL GRANT snippet" />
+          <CopyValue
+            label={grantMode === 'migrations'
+              ? (isMysql ? 'SQL GRANT snippet (with table changes)' : 'SQL GRANT snippet (with schema CREATE)')
+              : 'SQL GRANT snippet (least-privilege runtime)'}
+            value={iamUserGrantSql(grantRole, grantMode, adminUser, engine)}
+            sensitive="SQL GRANT snippet"
+          />
         </div>
       )}
       {deleting && <DeletePrompt key={`${deleting.name}/${deleting.type}/${deleting.host ?? ''}`} label={deleting.name} environmentName={deleteConfirmationEnvironment} busy={busy} cancel={() => setDeleting(null)}
@@ -214,14 +248,28 @@ export function Users({ url, data, environmentName, protectionTier, isManaged, b
       <form className="grid gap-3" onSubmit={event => void save(event)}>
         {!editing && <>
           <Field label="Authentication">
-            <NativeSelect value={type} onChange={event => { setType(event.target.value); clearCredentials(); }}>
+            <NativeSelect value={type} onChange={event => { setType(event.target.value); setFormError(''); clearCredentials(); }}>
               {userTypes.map(([value, label]) => <NativeSelectOption key={value} value={value}>{label}</NativeSelectOption>)}
             </NativeSelect>
           </Field>
-          <Field label={builtIn ? 'Username' : 'IAM principal'} hint={builtIn ? undefined : 'Use the principal’s email address.'}>
-            <Input value={name} onChange={event => setName(event.target.value)} required autoComplete="off" />
+          <Field
+            label={builtIn ? 'Username' : 'IAM principal'}
+            hint={builtIn
+              ? (isMysql ? `Up to ${MYSQL_USER_NAME_MAX} characters.` : undefined)
+              : (isMysql
+                ? `Enter the full email address. MySQL signs IAM users in by the part before @ (up to ${MYSQL_USER_NAME_MAX} characters).`
+                : 'Use the principal’s email address.')}
+          >
+            <Input
+              value={name}
+              maxLength={builtIn && isMysql ? MYSQL_USER_NAME_MAX : undefined}
+              onChange={event => { setName(event.target.value); setFormError(''); }}
+              required
+              autoComplete="off"
+            />
           </Field>
         </>}
+        {formError && <InlineAlert>{formError}</InlineAlert>}
         {!authenticationAvailable && <InlineAlert tone="warning">Enable IAM database authentication in the instance settings before adding IAM users.</InlineAlert>}
         {builtIn && <>
           <Field

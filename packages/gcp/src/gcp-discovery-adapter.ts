@@ -1,6 +1,8 @@
 // External resource discovery and observation: what a project holds and how each resource is doing.
 import {
+  engineOfDatabaseVersion,
   gcpConsoleUrl,
+  iamAuthenticationFlag,
   isValidCloudRunRevisionName,
   type CloudTarget,
   type ExternalResourceScan,
@@ -40,6 +42,7 @@ import {
   type ScannedGcpResource,
   type SecretManagerVersionResource,
   type StorageBucketResource,
+  cloudSqlPointInTimeRecovery,
   mapCloudRunStatus,
   mapCloudSqlStatus,
   shortResourceName,
@@ -325,7 +328,9 @@ export class GcpExternalResourceDiscoveryAdapter implements ExternalResourceDisc
         const publicIp = ips.find(ip => ip.type === 'PRIMARY')?.ipAddress;
         const diskSizeRaw = instance.settings?.dataDiskSizeGb;
         const diskSizeGb = diskSizeRaw !== undefined && Number.isFinite(Number(diskSizeRaw)) ? Number(diskSizeRaw) : undefined;
-        const iamFlag = instance.settings?.databaseFlags?.find(f => f.name === 'cloudsql.iam_authentication');
+        const iamFlagName = iamAuthenticationFlag(engineOfDatabaseVersion(instance.databaseVersion) ?? 'postgres');
+        const iamFlag = instance.settings?.databaseFlags?.find(f => f.name === iamFlagName);
+        const pointInTimeRecovery = cloudSqlPointInTimeRecovery(instance.databaseVersion, instance.settings?.backupConfiguration);
         databaseOverview = {
           state: instance.state ?? 'UNKNOWN',
           ...(instance.settings?.activationPolicy ? { activationPolicy: instance.settings.activationPolicy } : {}),
@@ -349,9 +354,7 @@ export class GcpExternalResourceDiscoveryAdapter implements ExternalResourceDisc
           ...(instance.settings?.backupConfiguration?.startTime
             ? { backupStartTime: instance.settings.backupConfiguration.startTime }
             : {}),
-          ...(instance.settings?.backupConfiguration?.pointInTimeRecoveryEnabled !== undefined
-            ? { pointInTimeRecovery: instance.settings.backupConfiguration.pointInTimeRecoveryEnabled }
-            : {}),
+          ...(pointInTimeRecovery !== undefined ? { pointInTimeRecovery } : {}),
           iamAuthEnabled: iamFlag?.value === 'on',
           ...(instance.settings?.deletionProtectionEnabled !== undefined
             ? { deletionProtection: instance.settings.deletionProtectionEnabled }

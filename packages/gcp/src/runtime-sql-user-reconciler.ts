@@ -1,5 +1,5 @@
 import { setTimeout } from 'node:timers/promises';
-import type { OpenTofuEnvironment, PlannedResource } from '@soldeck/core';
+import { databaseEngine, iamServiceAccountUserName, type OpenTofuEnvironment, type PlannedResource } from '@soldeck/core';
 import { workloadRuntimeServiceAccountEmail } from './runtime-iam-reconciler';
 import { artifactDigest, artifactJson, readArtifact, requestWithRefresh, writtenGeneration, type StructuralArtifactStore } from './structural-artifact-store';
 import type { TransientReadOptions } from './transient-read';
@@ -11,8 +11,14 @@ export interface DesiredRuntimeSqlUser {
   instanceName: string;
   workloadType: 'service' | 'job';
   workloadId: string;
+  /** The user name Cloud SQL lists the service account under. */
   name: string;
   type: 'CLOUD_IAM_SERVICE_ACCOUNT';
+  /**
+   * MySQL only: the full service account email, which Cloud SQL takes when the user is created and
+   * then lists under the part before `@` (`name`). PostgreSQL takes and lists the same name.
+   */
+  email?: string;
 }
 
 export function computeDesiredRuntimeSqlUsers(target: OpenTofuEnvironment, resources: readonly PlannedResource[]): DesiredRuntimeSqlUser[] {
@@ -21,12 +27,15 @@ export function computeDesiredRuntimeSqlUsers(target: OpenTofuEnvironment, resou
     return resources.flatMap(workload => {
       if ((workload.resourceType !== 'service' && workload.resourceType !== 'job') ||
           !database.spec.boundWorkloads.includes(workload.spec.name)) return [];
+      const email = workloadRuntimeServiceAccountEmail(target.organizationId, target.environmentId,
+        workload.resourceType, workload.id, target.projectId);
+      const engine = databaseEngine(database.spec);
       return [{
         projectId: target.projectId, instanceName: database.spec.name,
         workloadType: workload.resourceType, workloadId: workload.id,
-        name: workloadRuntimeServiceAccountEmail(target.organizationId, target.environmentId,
-          workload.resourceType, workload.id, target.projectId).replace(/\.gserviceaccount\.com$/, ''),
+        name: iamServiceAccountUserName(email, engine),
         type: 'CLOUD_IAM_SERVICE_ACCOUNT' as const,
+        ...(engine === 'mysql' ? { email } : {}),
       }];
     });
   });
@@ -72,7 +81,7 @@ export function cloudSqlRuntimeUserPort(
   }
   return {
     list: user => list(user, `instances/${encodeURIComponent(user.instanceName)}/users`),
-    create: user => request(user, `instances/${encodeURIComponent(user.instanceName)}/users`, { name: user.name, type: user.type }),
+    create: user => request(user, `instances/${encodeURIComponent(user.instanceName)}/users`, { name: user.email ?? user.name, type: user.type }),
     pending: async user => (await list<SqlOperation>(user, `operations?instance=${encodeURIComponent(user.instanceName)}`))
       .filter(operation => operation.operationType === 'CREATE_USER' && operation.status !== 'DONE'),
     operation: (user, name) => request(user, 'operations/' + encodeURIComponent(name)),

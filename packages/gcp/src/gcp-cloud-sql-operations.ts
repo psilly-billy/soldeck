@@ -50,7 +50,8 @@ export async function readCloudSqlRecoveryWindow(
   configuration?: CloudSqlRecoveryConfiguration,
 ): Promise<DatabaseRecoveryWindow> {
   const window: DatabaseRecoveryWindow = {
-    enabled: configuration?.pointInTimeRecoveryEnabled === true,
+    // Only MySQL reports a binary log, and on MySQL it is what point-in-time recovery reads.
+    enabled: configuration?.pointInTimeRecoveryEnabled === true || configuration?.binaryLogEnabled === true,
     transactionLogRetentionDays: configuration?.transactionLogRetentionDays ?? null,
     earliestRecoveryTime: null,
     latestRecoveryTime: null,

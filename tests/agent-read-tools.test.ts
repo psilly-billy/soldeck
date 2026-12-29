@@ -61,6 +61,9 @@ beforeAll(async () => {
     name: 'main-db', postgresVersion: '16', tierPreset: 'small', storageGb: 10, deletionProtection: true, boundWorkloads: ['web'],
     databaseFlags: [{ name: 'log_statement', value: 'all' }],
   });
+  await insertResource(production.id, 'database', 'shop-db', {
+    name: 'shop-db', mysqlVersion: 'MYSQL_8_4', tierPreset: 'small', storageGb: 20, deletionProtection: true, pointInTimeRecovery: true,
+  });
   await insertResource(production.id, 'secret', 'stripe-key', { name: 'stripe-key', boundWorkloads: ['web'], variables: { web: 'STRIPE' } },
     { name: 'stripe-key', boundWorkloads: ['web'], variables: { web: 'STRIPE' }, hasValue: true, version: '3' });
   await insertResource(production.id, 'bucket', 'uploads', { name: 'uploads', storageClass: 'STANDARD', versioning: true, labels: { owner: 'x' } });
@@ -127,7 +130,7 @@ describe('list_environments', () => {
     expect(view?.applications).toHaveLength(2);
     expect(view?.applications.find((application: { id: string }) => application.id === seen.appA)).toEqual({
       id: seen.appA, name: 'Agent shop', environments: [
-        { id: seen.production, name: 'production', tier: 'protected', status: 'change_under_way', resources: 5 },
+        { id: seen.production, name: 'production', tier: 'protected', status: 'change_under_way', resources: 6 },
         { id: seen.staging, name: 'staging', tier: 'standard', status: 'ready', resources: 1 },
       ],
     });
@@ -153,7 +156,12 @@ describe('get_environment', () => {
       },
     }]);
     expect(view?.jobs).toEqual([{ name: 'nightly', status: 'healthy', settings: { cpu: '1', memory: '512Mi', schedule: '0 3 * * *', variables: ['MODE'] } }]);
-    expect(view?.databases).toEqual([{ name: 'main-db', status: 'healthy', settings: { postgresVersion: '16', tier: 'small', storageGb: 10, deletionProtection: true } }]);
+    expect(view?.databases).toEqual([
+      { name: 'main-db', status: 'healthy', settings: { engine: 'PostgreSQL', postgresVersion: '16', tier: 'small', storageGb: 10, deletionProtection: true } },
+      { name: 'shop-db', status: 'healthy', settings: {
+        engine: 'MySQL', mysqlVersion: 'MYSQL_8_4', tier: 'small', storageGb: 20, deletionProtection: true, pointInTimeRecovery: true,
+      } },
+    ]);
     expect(view?.secrets).toEqual([{ name: 'stripe-key', status: 'healthy' }]);
     expect(view?.buckets).toEqual([{ name: 'uploads', status: 'healthy', settings: { storageClass: 'STANDARD', versioning: true } }]);
     expect(text).not.toContain('api.example.com');

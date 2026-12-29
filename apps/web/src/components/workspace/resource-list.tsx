@@ -31,6 +31,7 @@ import { resourceDetailHref, resourceDetailHrefIfAny } from '@/lib/workspace-url
 import { serviceExposure as exposureFromSpec, type ServiceExposure } from '@soldeck/core';
 import { secretVariablesByWorkload, sharedSecretVariable } from '@/components/secrets/secret-variables-model';
 // Leaf module: the `@soldeck/core` barrel pulls in node:crypto.
+import { databaseVersion, databaseVersionLabel } from '../../../../../packages/core/src/database-engines';
 import { scheduleTargetSummary } from '../../../../../packages/core/src/external-resources';
 import { topicPublishers, topicPullers, topicPushTargets } from '../../../../../packages/core/src/topics';
 import { errorMessage, isOverrideCancelled } from '@/lib/api';
@@ -78,12 +79,6 @@ export function specList(value: unknown): string[] {
     : [];
 }
 
-/** `POSTGRES_16` → `PostgreSQL 16`. */
-export function postgresLabel(version: string): string {
-  const major = version.match(/^POSTGRES_(\d+)$/)?.[1];
-  return major ? `PostgreSQL ${major}` : version;
-}
-
 /** `STANDARD` → `Standard`. */
 export function storageClassLabel(storageClass: string): string {
   return storageClass[0].toUpperCase() + storageClass.slice(1).toLowerCase();
@@ -124,7 +119,11 @@ function scheduleParts(resource: WorkspaceResource): MetaPart[] {
 function summaryParts(resource: WorkspaceResource, liveDiskSizeGb: number | undefined, boundWorkloads: readonly BoundWorkload[]): MetaPart[] {
   if (resource.kind === 'schedule') return scheduleParts(resource);
   if (!resource.managed) {
-    return [{ key: 'gcp', node: RESOURCE_KINDS[resource.kind].gcpName }];
+    const version = resource.kind === 'database' ? specText(resource.external?.metadata?.databaseVersion) : null;
+    return [
+      { key: 'gcp', node: RESOURCE_KINDS[resource.kind].gcpName },
+      ...(version ? [{ key: 'version', node: databaseVersionLabel(version) }] : []),
+    ];
   }
   // Services and jobs show what runs now; the desired settings until the resource exists.
   const live = resource.kind === 'service' || resource.kind === 'job' ? resource.managed.appliedSpec : null;
@@ -161,9 +160,9 @@ function summaryParts(resource: WorkspaceResource, liveDiskSizeGb: number | unde
     add('cpu', cpu && `${cpu} vCPU`);
     add('memory', memory);
   } else if (resource.kind === 'database') {
-    const version = specText(spec.postgresVersion);
+    const version = databaseVersion(spec);
     const storage = liveDiskSizeGb ?? specNumber(spec.storageGb);
-    add('version', version && postgresLabel(version));
+    add('version', version ? databaseVersionLabel(version) : null);
     add('tier', specText(spec.tierPreset));
     add('availability', spec.availabilityType === 'REGIONAL' ? 'Regional HA' : null);
     add('storage', storage !== null && `${storage} GB`);
@@ -668,7 +667,7 @@ function SkeletonRow({ wide }: { wide: boolean }) {
 const EMPTY_COPY: Record<ResourceKind, string> = {
   service: 'A service is a long-running web workload on Cloud Run. Start one with Deploy at the top of the page.',
   job: 'A job runs to completion, on demand or on a schedule.',
-  database: 'A database is managed PostgreSQL your services and jobs can connect to.',
+  database: 'A database is managed PostgreSQL or MySQL on Cloud SQL that your services and jobs can connect to.',
   secret: 'A secret is a sensitive value given to services and jobs when they run.',
   bucket: 'A bucket stores files such as uploads and exports.',
   topic: 'A topic carries messages from services and jobs to others.',

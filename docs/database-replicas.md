@@ -1,6 +1,6 @@
 # Database read replicas: how they are managed
 
-Reference for Cloud SQL PostgreSQL read replicas (read-only copies of a primary database): how Soldeck creates them, what it checks, and when it promotes one.
+Reference for Cloud SQL read replicas (PostgreSQL and MySQL, read-only copies of a primary database): how Soldeck creates them, what it checks, and when it promotes one.
 
 > **In short**
 > - Replicas of a database Soldeck created are part of that database's settings and change through a reviewed change, like the database itself.
@@ -46,9 +46,9 @@ Define read replicas under a managed database's (created by Soldeck) `DatabaseSp
 - **Dedicated tiers & storage**: Replicas need dedicated tiers (`small` or `medium`) and an integer `storageGb >= primary.storageGb`. Existing applied replicas reject smaller storage sizes and in-place region changes. To change a replica's region, remove it and add a new one in a plan.
 - **Name uniqueness**: Primary names, replica names across the project, and active clone destinations cannot collide.
 - **OpenTofu addresses & outputs**: Soldeck creates replicas as `google_sql_database_instance.read_replicas["<primary-resource-id>/<replica-name>"]`. Primary `google_sql_database_instance.databases` addresses and `output.native_names` stay unchanged. Planned replicas appear in `output.database_read_replicas`.
-- **Security & networking**: Every replica enforces `ipv4_enabled = false`, `ssl_mode = "ENCRYPTED_ONLY"` and the `ENTERPRISE` edition. It uses the primary's private VPC (virtual private network) and Private Service Access peering, and inherits the PostgreSQL version and IAM-auth settings. It also sets ownership labels (`managed-by=soldeck`, `soldeck-org`, `soldeck-env`, `soldeck-primary-resource`) and environment deletion protection (`deletion_protection` and `deletion_protection_enabled`). Primary backup and PITR blocks are not copied blindly onto replicas.
+- **Security & networking**: Every replica enforces `ipv4_enabled = false`, `ssl_mode = "ENCRYPTED_ONLY"` and the `ENTERPRISE` edition. It uses the primary's private VPC (virtual private network) and Private Service Access peering, and inherits the engine, version and IAM-auth settings. It also sets ownership labels (`managed-by=soldeck`, `soldeck-org`, `soldeck-env`, `soldeck-primary-resource`) and environment deletion protection (`deletion_protection` and `deletion_protection_enabled`). Primary backup and PITR blocks are not copied blindly onto replicas.
 - **Deletion**: Remove the replica from `readReplicas` and apply the reviewed OpenTofu plan. In a Protected environment, Soldeck asks you to confirm first.
-- **IAM & SQL grants**: Bound workloads keep their per-workload runtime service accounts (`sdw-<26hex>`) and `roles/cloudsql.instanceUser`. PostgreSQL `GRANT`s are applied on the primary and replicate through PostgreSQL.
+- **IAM & SQL grants**: Bound workloads keep their per-workload runtime service accounts (`sdw-<26hex>`) and `roles/cloudsql.instanceUser`. SQL `GRANT`s are applied on the primary and replicate to the replica.
 
 ## Reading replicas and their connection details
 

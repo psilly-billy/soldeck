@@ -22,7 +22,7 @@ import { useWorkspace } from './workspace-context';
 export const NEW_RESOURCE_HINT: Record<ManageableKind, string> = {
   service: 'Opens Deploy: from a container image or a GitHub repository',
   job: 'Run-to-completion task, on demand or scheduled',
-  database: 'Managed PostgreSQL on Cloud SQL',
+  database: 'Managed PostgreSQL or MySQL on Cloud SQL',
   secret: 'Versioned value in Secret Manager',
   bucket: 'Object storage on Cloud Storage',
   topic: 'Pub/Sub topic for messages between services and jobs',

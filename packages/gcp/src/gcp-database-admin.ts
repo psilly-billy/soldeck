@@ -2,9 +2,11 @@ import { timingSafeEqual } from 'node:crypto';
 import type { CloudSqlOperationHandle, CloudSqlOperationSnapshot } from '../../core/src/operations';
 
 import { SOLDECK_INSTALL_LABEL_KEY } from '../../core/src/install-identity';
+import { engineOfDatabaseVersion, iamAuthenticationFlag, type DatabaseEngine } from '../../core/src/database-engines';
 import {
   DatabaseAdminError,
   DatabaseAdminProviderError,
+  connectionUrlTemplate,
   type AdminMutationKind,
   type DatabaseAdminMutationInput,
   type OperationVerificationContext,
@@ -176,17 +178,17 @@ interface SqlInstance {
   settings?: { userLabels?: Record<string, string>; activationPolicy?: string; availabilityType?: string; tier?: string; dataDiskSizeGb?: string;
     storageAutoResize?: boolean; storageAutoResizeLimit?: string | number;
     ipConfiguration?: { sslMode?: string; requireSsl?: boolean };
-    backupConfiguration?: { enabled?: boolean; pointInTimeRecoveryEnabled?: boolean; transactionLogRetentionDays?: number; backupRetentionSettings?: { retainedBackups?: number } };
+    backupConfiguration?: { enabled?: boolean; pointInTimeRecoveryEnabled?: boolean; binaryLogEnabled?: boolean; transactionLogRetentionDays?: number; backupRetentionSettings?: { retainedBackups?: number } };
     databaseFlags?: { name: string; value: string }[] };
 }
 interface SecretMetadata {
   labels?: Record<string, string>;
 }
 
-export function formatDirectPrivateConnectionUrl(privateIp: string | null): string | null {
+export function formatDirectPrivateConnectionUrl(privateIp: string | null, engine: DatabaseEngine | null = 'postgres'): string | null {
   if (!privateIp) return null;
   const host = privateIp.includes(':') && !privateIp.startsWith('[') ? `[${privateIp}]` : privateIp;
-  return `postgresql://<USER>:<PASSWORD>@${host}:5432/<DATABASE>?sslmode=require`;
+  return connectionUrlTemplate(engine, host, true);
 }
 
 export function expectedSecretLabels(target: DatabaseTarget): Record<string, string> {
@@ -229,7 +231,12 @@ export class GcpDatabaseAdminAdapter implements DatabaseAdminPort {
     const s = i.settings;
     const connectionName = i.connectionName ?? `${t.projectId}:${t.region}:${t.name}`;
     const privateIp = i.ipAddresses?.find(ip => ip.type === 'PRIVATE')?.ipAddress ?? null;
+    const engine = engineOfDatabaseVersion(i.databaseVersion);
+    // MySQL recovers to a point in time from its binary log, so Google reports it there.
+    const pitr = engine === 'mysql' ? s?.backupConfiguration?.binaryLogEnabled : s?.backupConfiguration?.pointInTimeRecoveryEnabled;
+    const iamFlag = iamAuthenticationFlag(engine ?? 'postgres');
     return {
+      engine,
       recoveryWindow: await readCloudSqlRecoveryWindow(this.tokens, t.projectId, this.url(t), s?.backupConfiguration),
       instanceType: i.instanceType,
       masterInstanceName: i.masterInstanceName ?? null,
@@ -244,12 +251,12 @@ export class GcpDatabaseAdminAdapter implements DatabaseAdminPort {
       ...(s?.backupConfiguration?.backupRetentionSettings?.retainedBackups !== undefined
         ? { backupRetentionCount: s.backupConfiguration.backupRetentionSettings.retainedBackups } : {}),
       databaseFlags: (s?.databaseFlags ?? []).map(({ name, value }) => ({ name, value })),
-      pointInTimeRecovery: s?.backupConfiguration?.pointInTimeRecoveryEnabled ?? false,
-      iamAuthEnabled: s?.databaseFlags?.some(f => f.name === 'cloudsql.iam_authentication' && f.value === 'on') ?? false,
+      pointInTimeRecovery: pitr ?? false,
+      iamAuthEnabled: s?.databaseFlags?.some(f => f.name === iamFlag && f.value === 'on') ?? false,
       serviceAccountEmailAddress: i.serviceAccountEmailAddress ?? null,
       cloudSqlProxyCommand: `cloud-sql-proxy ${connectionName} --private-ip`,
-      connectionUrlTemplate: 'postgresql://<USER>:<PASSWORD>@127.0.0.1:5432/<DATABASE>',
-      directPrivateConnectionUrlTemplate: formatDirectPrivateConnectionUrl(privateIp),
+      connectionUrlTemplate: connectionUrlTemplate(engine),
+      directPrivateConnectionUrlTemplate: formatDirectPrivateConnectionUrl(privateIp, engine),
       ...(s?.ipConfiguration?.sslMode !== undefined ? { sslMode: s.ipConfiguration.sslMode } : {}),
       ...(s?.ipConfiguration?.requireSsl !== undefined ? { requireSsl: s.ipConfiguration.requireSsl } : {}),
     };
@@ -269,11 +276,12 @@ export class GcpDatabaseAdminAdapter implements DatabaseAdminPort {
       const region = replica.region ?? t.region;
       const connectionName = replica.connectionName ?? [t.projectId, region, name].join(':');
       const privateIp = replica.ipAddresses?.find(ip => ip.type === 'PRIVATE')?.ipAddress ?? null;
+      const engine = engineOfDatabaseVersion(replica.databaseVersion ?? primary.databaseVersion);
       const summary: DatabaseReplicaSummary = {
-        name, region, state: replica.state ?? 'UNKNOWN', masterInstanceName: t.name, connectionName, privateIp,
-        directPrivateConnectionUrlTemplate: formatDirectPrivateConnectionUrl(privateIp),
+        name, region, state: replica.state ?? 'UNKNOWN', masterInstanceName: t.name, connectionName, privateIp, engine,
+        directPrivateConnectionUrlTemplate: formatDirectPrivateConnectionUrl(privateIp, engine),
         cloudSqlProxyCommand: 'cloud-sql-proxy ' + connectionName + ' --private-ip',
-        connectionUrlTemplate: 'postgresql://<USER>:<PASSWORD>@127.0.0.1:5432/<DATABASE>',
+        connectionUrlTemplate: connectionUrlTemplate(engine),
         readOnly: true,
         management: replica.settings?.userLabels?.['managed-by'] === 'soldeck' ? 'managed' : 'external',
       };

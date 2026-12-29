@@ -141,6 +141,9 @@ locals {
     medium = "db-custom-2-7680"
   }
 
+  # The engine is named by the version: MYSQL_* is MySQL, everything else PostgreSQL.
+  database_mysql = { for db_id, db in var.databases : db_id => startswith(db.database_version, "MYSQL_") }
+
   database_read_replicas = merge([
     for db_id, db in var.databases : {
       for replica in db.read_replicas : "${db_id}/${replica.name}" => {
@@ -151,7 +154,8 @@ locals {
         primary_label            = lower(replace(db_id, "/[^a-zA-Z0-9_-]/", "-"))
         name                     = replica.name
         region                   = coalesce(replica.region, var.region)
-        postgres_version         = db.postgres_version
+        database_version         = db.database_version
+        mysql                    = local.database_mysql[db_id]
         tier                     = replica.tier
         storage_gb               = replica.storage_gb
         availability_type        = replica.availability_type
@@ -560,7 +564,7 @@ resource "google_sql_database_instance" "databases" {
   for_each            = var.databases
   name                = each.value.name
   region              = var.region
-  database_version    = each.value.postgres_version
+  database_version    = each.value.database_version
   deletion_protection = var.database_deletion_protection || each.value.deletion_protection
 
   settings {
@@ -573,10 +577,12 @@ resource "google_sql_database_instance" "databases" {
     deletion_protection_enabled = var.database_deletion_protection || each.value.deletion_protection
     user_labels                 = local.labels
 
+    # MySQL recovers to a point in time from its binary log; the provider refuses the other engine's switch.
     backup_configuration {
       enabled                        = each.value.backup_enabled
       start_time                     = each.value.backup_enabled ? each.value.backup_start_time : null
-      point_in_time_recovery_enabled = each.value.point_in_time_recovery
+      point_in_time_recovery_enabled = local.database_mysql[each.key] ? null : each.value.point_in_time_recovery
+      binary_log_enabled             = local.database_mysql[each.key] ? each.value.point_in_time_recovery : null
       transaction_log_retention_days = each.value.point_in_time_recovery ? min(each.value.backup_retention_count, 7) : null
 
       dynamic "backup_retention_settings" {
@@ -599,7 +605,9 @@ resource "google_sql_database_instance" "databases" {
     dynamic "database_flags" {
       for_each = merge(each.value.kept_flags, {
         for name, value in merge(each.value.database_flags, {
-          "cloudsql.iam_authentication" = each.value.iam_auth_enabled ? "on" : null
+          # MySQL spells the IAM login flag with an underscore. The PostgreSQL-only flags below are refused for MySQL (variables.tf).
+          "cloudsql.iam_authentication" = !local.database_mysql[each.key] && each.value.iam_auth_enabled ? "on" : null
+          "cloudsql_iam_authentication" = local.database_mysql[each.key] && each.value.iam_auth_enabled ? "on" : null
           "max_connections"             = each.value.max_connections == null ? null : tostring(each.value.max_connections)
           "log_min_duration_statement"  = each.value.log_min_duration_ms == null ? null : tostring(each.value.log_min_duration_ms)
           "pg_stat_statements.track"    = each.value.pg_stat_statements == null ? null : (each.value.pg_stat_statements ? "top" : "none")
@@ -635,7 +643,7 @@ resource "google_sql_database_instance" "read_replicas" {
   name                 = each.value.name
   master_instance_name = google_sql_database_instance.databases[each.value.primary_id].name
   region               = each.value.region
-  database_version     = each.value.postgres_version
+  database_version     = each.value.database_version
   deletion_protection  = var.database_deletion_protection || each.value.deletion_protection
 
   settings {
@@ -654,7 +662,9 @@ resource "google_sql_database_instance" "read_replicas" {
     dynamic "database_flags" {
       for_each = merge(each.value.kept_flags, {
         for name, value in merge(each.value.database_flags, {
-          "cloudsql.iam_authentication" = each.value.iam_auth_enabled ? "on" : null
+          # MySQL spells the IAM login flag with an underscore. The PostgreSQL-only flags below are refused for MySQL (variables.tf).
+          "cloudsql.iam_authentication" = !each.value.mysql && each.value.iam_auth_enabled ? "on" : null
+          "cloudsql_iam_authentication" = each.value.mysql && each.value.iam_auth_enabled ? "on" : null
           "max_connections"             = each.value.max_connections == null ? null : tostring(each.value.max_connections)
           "log_min_duration_statement"  = each.value.log_min_duration_ms == null ? null : tostring(each.value.log_min_duration_ms)
           "pg_stat_statements.track"    = each.value.pg_stat_statements == null ? null : (each.value.pg_stat_statements ? "top" : "none")

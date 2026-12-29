@@ -7,7 +7,7 @@ import { DATABASE_BACKUPS_TAB, DATABASE_CONNECTIONS_TAB } from '@/components/res
 import { useProjectAccess } from '@/components/project-access';
 import { errorMessage, isOverrideCancelled, sendWithOverrides } from '@/lib/api';
 import {
-  classifyAdminMutationResult, describeAdminMutation, managedSecretsForEnvironment, type DatabaseTabId,
+  classifyAdminMutationResult, describeAdminMutation, managedSecretsForEnvironment, resolvedDatabaseEngine, type DatabaseTabId,
 } from './database-manage-model';
 import type { WorkspaceResource } from './model';
 import { InlineAlert } from './primitives';
@@ -118,6 +118,7 @@ export function useDatabaseManage(resource: WorkspaceResource, tab: string): Dat
     resources,
     resource.origin === 'managed' ? (resource.managed?.environmentId ?? environment.id) : null,
   );
+  const engine = resolvedDatabaseEngine(details?.data, resource);
 
   const reportAdminResult: ReportAdminResult = result => {
     const feedback = classifyAdminMutationResult(result);
@@ -208,13 +209,13 @@ export function useDatabaseManage(resource: WorkspaceResource, tab: string): Dat
       {data => <Replicas resource={resource} details={details?.data ?? null} data={data} queue={queue} busy={busy} />}
     </ReadState>,
     databases: <ReadState result={databases} onRetry={retry} what="logical databases">
-      {data => <LogicalDatabases url={endpoint('logical-databases')} data={data.databases} environmentName={protectedEnvironmentName} busy={busy} mutate={mutate} reportAdminResult={reportAdminResult} />}
+      {data => <LogicalDatabases url={endpoint('logical-databases')} data={data.databases} engine={engine} environmentName={protectedEnvironmentName} busy={busy} mutate={mutate} reportAdminResult={reportAdminResult} />}
     </ReadState>,
     users: onConnections && <ReadState result={users} onRetry={retry} what="database users">
-      {data => <Users url={endpoint('users')} data={data.users} environmentName={actualEnvironmentName} protectionTier={protectionTier} isManaged={resource.origin === 'managed'} busy={busy} mutate={mutate} reportAdminResult={reportAdminResult}
+      {data => <Users url={endpoint('users')} data={data.users} engine={engine} environmentName={actualEnvironmentName} protectionTier={protectionTier} isManaged={resource.origin === 'managed'} busy={busy} mutate={mutate} reportAdminResult={reportAdminResult}
         secrets={environmentSecrets} iamAuthEnabled={details?.data?.iamAuthEnabled} />}
     </ReadState>,
-    transfer: <Transfer details={details?.data ?? null} queue={queue} busy={busy}
+    transfer: <Transfer details={details?.data ?? null} engine={engine} queue={queue} busy={busy}
       databases={databases?.data?.databases ?? []} buckets={resources.filter(item => item.kind === 'bucket' && item.provisioned)} />,
     backups: <ReadState result={backups} onRetry={retry} what="backups">
       {data => <Backups data={data.backups} liveBackups={data.liveBackups ?? []} liveBackupsError={data.liveBackupsError} sourceProjectId={details?.data?.projectId} details={details?.data ?? null} resource={resource} queue={queue} busy={busy} />}

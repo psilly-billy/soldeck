@@ -1,11 +1,11 @@
 import type { ObservedDatabaseOverview } from '@soldeck/core';
+import { databaseVersionLabel } from '../../../../../packages/core/src/database-engines';
 import { parseTimestamp } from '@/lib/time';
 import { humanizeStatus } from './model';
 import type { InstanceDetails } from './database-panel-parts';
 
-/** `POSTGRES_16` → `PostgreSQL 16`. */
 function engineLabel(version: string | undefined): string | undefined {
-  return version ? version.replace(/^POSTGRES_(\d+)$/, 'PostgreSQL $1') : undefined;
+  return version ? databaseVersionLabel(version) : undefined;
 }
 
 function availabilityLabel(type: string | undefined): string | undefined {

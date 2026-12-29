@@ -7,6 +7,16 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import {
+  DATABASE_ENGINES,
+  DATABASE_ENGINE_CHANGE_MESSAGE,
+  DATABASE_VERSION_OPTIONS,
+  DEFAULT_DATABASE_VERSIONS,
+  databaseEngine,
+  databaseEngineLabel,
+  databaseVersionLabel,
+  mysqlMajorVersion,
+} from '../../../../../packages/core/src/database-engines';
+import {
   postgresMajorVersion,
   secretNameProblem,
   secretVariableName,
@@ -37,12 +47,12 @@ import { ServiceDomainFields, domainsGate } from '@/components/services/service-
 import {
   PUBLIC_ACCESS_STATEMENT, exposureFromSpec, publicExposureGate, turnsPublicOn,
 } from '@/components/services/service-exposure';
-import { postgresLabel, specList, specNumber, storageClassLabel } from './resource-list';
+import { specList, specNumber, specText, storageClassLabel } from './resource-list';
 import { resolveBoundWorkloads } from './bound-workloads-model';
 import { useWorkspace, type ResourceFormState } from './workspace-context';
 import {
   initialValues, parseJobOrBucket, type FormValues, formDomains, wholeNumber, validate, buildSpec, pick, CREATE_DESCRIPTION,
-  NAME_PATTERN_ATTRIBUTE, PLACEHOLDER, CRON_PATTERN_ATTRIBUTE, POSTGRES_VERSIONS, TIER_DETAIL, BINDING_HINT,
+  NAME_PATTERN_ATTRIBUTE, PLACEHOLDER, CRON_PATTERN_ATTRIBUTE, TIER_DETAIL, BINDING_HINT,
 } from './resource-form-model';
 import {
   type WorkloadOption, type ExternalDatabaseOption, ExternalDatabaseBindings, BoundWorkloads,
@@ -159,10 +169,12 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
   const knownExternalDatabaseIds = new Set<string>();
   for (const item of external) {
     if (item.resourceType === 'database' && item.cloudTargetId === target.id && !externalDatabasesMap.has(item.id)) {
+      const version = specText(item.metadata?.databaseVersion);
       externalDatabasesMap.set(item.id, {
         id: item.id,
         name: item.nativeName,
         region: item.region,
+        ...(version ? { version: databaseVersionLabel(version) } : {}),
         resolved: true,
       });
       knownExternalDatabaseIds.add(item.id);
@@ -198,7 +210,12 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
   const appliedDatabase = resource?.managed?.appliedSpec ?? resource?.managed?.spec;
   const minStorageGb = editingProvisionedDatabase
     ? Math.max(specNumber(appliedDatabase?.storageGb) ?? 10, liveDatabaseStates[resource.id]?.diskSizeGb ?? 10) : undefined;
-  const minPostgresMajor = editingProvisionedDatabase ? postgresMajorVersion(appliedDatabase?.postgresVersion) ?? undefined : undefined;
+  const appliedEngine = editing && kind === 'database' ? databaseEngine(appliedDatabase) : undefined;
+  const minVersionMajor = editingProvisionedDatabase
+    ? (appliedEngine === 'mysql'
+      ? mysqlMajorVersion(appliedDatabase?.mysqlVersion)
+      : postgresMajorVersion(appliedDatabase?.postgresVersion)) ?? undefined
+    : undefined;
   // Tiers Cloud SQL offers in the region (a stored database keeps its own tier).
   const appliedTier = editingProvisionedDatabase && typeof appliedDatabase?.tierPreset === 'string' ? appliedDatabase.tierPreset : undefined;
   const offeredTiers = databaseTiersIn(target.defaultRegion);
@@ -219,7 +236,7 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
       kind,
       values,
       kind === 'database'
-        ? { region: target.defaultRegion, minStorageGb, minPostgresMajor, appliedTier }
+        ? { region: target.defaultRegion, minStorageGb, minVersionMajor, appliedEngine, appliedTier }
         : kind === 'service' || kind === 'job'
           ? { region: target.defaultRegion, knownExternalDatabaseIds, secretEnvNames: kind === 'service' ? boundSecretEnvNames : undefined }
           : undefined,
@@ -566,17 +583,46 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
 
             {kind === 'database' && (
               <>
-                <Field label="PostgreSQL version" hint={minPostgresMajor !== undefined ? 'Major versions cannot be downgraded.' : undefined}>
-                  <NativeSelect value={values.postgresVersion} onChange={event => set('postgresVersion', event.target.value)}>
-                    {POSTGRES_VERSIONS.map(version => {
-                      const major = postgresMajorVersion(version);
+                <Field
+                  label="Engine"
+                  hint={editing ? DATABASE_ENGINE_CHANGE_MESSAGE : undefined}
+                  className="sm:col-span-2"
+                >
+                  <NativeSelect
+                    value={values.databaseEngine}
+                    disabled={editing}
+                    onChange={event => {
+                      const nextEngine = pick(event.target.value, DATABASE_ENGINES, 'postgres');
+                      setValues(current => ({
+                        ...current,
+                        databaseEngine: nextEngine,
+                        databaseVersion: DEFAULT_DATABASE_VERSIONS[nextEngine],
+                      }));
+                    }}
+                  >
+                    {DATABASE_ENGINES.map(engine => (
+                      <NativeSelectOption key={engine} value={engine}>{databaseEngineLabel(engine)}</NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                </Field>
+                <Field
+                  label={`${databaseEngineLabel(values.databaseEngine)} version`}
+                  hint={minVersionMajor !== undefined
+                    ? (values.databaseEngine === 'mysql' ? 'MySQL versions cannot be downgraded.' : 'Major versions cannot be downgraded.')
+                    : undefined}
+                >
+                  <NativeSelect value={values.databaseVersion} onChange={event => set('databaseVersion', event.target.value)}>
+                    {DATABASE_VERSION_OPTIONS[values.databaseEngine].map(option => {
+                      const major = values.databaseEngine === 'mysql'
+                        ? mysqlMajorVersion(option.value)
+                        : postgresMajorVersion(option.value);
                       return (
                         <NativeSelectOption
-                          key={version}
-                          value={version}
-                          disabled={minPostgresMajor !== undefined && major !== null && major < minPostgresMajor}
+                          key={option.value}
+                          value={option.value}
+                          disabled={minVersionMajor !== undefined && major !== null && major < minVersionMajor}
                         >
-                          {postgresLabel(version)}
+                          {option.label}
                         </NativeSelectOption>
                       );
                     })}

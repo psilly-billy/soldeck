@@ -1,5 +1,6 @@
 import type { CloudSqlOperationHandle, CloudSqlOperationSnapshot } from './operations';
 import type { StructuralChangeDiff, VerifyStructuralPlanBundle } from './managed-resources';
+import { databasePort, type DatabaseEngine } from './database-engines';
 
 export type DatabaseUserType = 'BUILT_IN' | 'CLOUD_IAM_USER' | 'CLOUD_IAM_SERVICE_ACCOUNT';
 export interface DatabaseTarget {
@@ -9,6 +10,11 @@ export interface DatabaseTarget {
   protectionTier: 'standard' | 'protected' | null;
   /** This install's id, when known: secrets Soldeck creates for the database are labelled with it. */
   installId?: string;
+  /**
+   * The engine, when the stored records say: a managed database's spec, or the version discovery saw
+   * on an existing instance. Null for another engine (SQL Server); missing when not looked up.
+   */
+  engine?: DatabaseEngine | null;
 }
 export interface DatabaseRecoveryWindow {
   enabled: boolean;
@@ -30,6 +36,8 @@ export interface DatabaseReplicaSummary {
   connectionUrlTemplate: string;
   readOnly: true;
   management: 'managed' | 'external';
+  /** From the replica's Cloud SQL `databaseVersion`; null for another engine or when Google did not say. */
+  engine?: DatabaseEngine | null;
 }
 export interface DatabaseReplicaList { replicas: DatabaseReplicaSummary[] }
 export interface DatabaseDetails {
@@ -47,6 +55,11 @@ export interface DatabaseDetails {
   sslMode?: string; requireSsl?: boolean;
   diskAutoresizeLimitGb?: number; backupRetentionCount?: number;
   databaseFlags?: { name: string; value: string }[];
+  /**
+   * From Cloud SQL's `databaseVersion`; null for another engine (SQL Server) or when Google did not
+   * say. Both adapters always set it.
+   */
+  engine?: DatabaseEngine | null;
 }
 export interface DatabaseUser { name: string; type: DatabaseUserType; host?: string }
 export interface LogicalDatabase { name: string; charset?: string; collation?: string }
@@ -234,22 +247,40 @@ export class DatabaseAdminError extends Error {
 }
 export const LOGICAL_DATABASE_CHARSETS = ['UTF8', 'SQL_ASCII', 'LATIN1'] as const;
 export type LogicalDatabaseCharset = (typeof LOGICAL_DATABASE_CHARSETS)[number];
+/**
+ * The MySQL character sets a new logical database may name. Left out, the server default applies
+ * (utf8mb4 on MySQL 8), which is what almost every application wants.
+ */
+export const MYSQL_LOGICAL_DATABASE_CHARSETS = ['utf8mb4', 'utf8mb3', 'latin1', 'ascii'] as const;
+export const LOGICAL_DATABASE_CHARSETS_BY_ENGINE: Readonly<Record<DatabaseEngine, readonly string[]>> = {
+  postgres: LOGICAL_DATABASE_CHARSETS,
+  mysql: MYSQL_LOGICAL_DATABASE_CHARSETS,
+};
 
-export function databaseCharset(value: unknown): LogicalDatabaseCharset | undefined {
+export function databaseCharset(value: unknown, engine: DatabaseEngine = 'postgres'): string | undefined {
   if (value === undefined || value === '') return undefined;
-  if (typeof value !== 'string' || value.trim() !== value) {
-    throw new DatabaseAdminError(`Choose a supported charset: ${LOGICAL_DATABASE_CHARSETS.join(', ')}.`);
+  const charsets = LOGICAL_DATABASE_CHARSETS_BY_ENGINE[engine];
+  if (typeof value !== 'string' || !charsets.includes(value)) {
+    throw new DatabaseAdminError(`Choose a supported charset: ${charsets.join(', ')}.`);
   }
-  if (!(LOGICAL_DATABASE_CHARSETS as readonly string[]).includes(value)) {
-    throw new DatabaseAdminError(`Choose a supported charset: ${LOGICAL_DATABASE_CHARSETS.join(', ')}.`);
-  }
-  return value as LogicalDatabaseCharset;
+  return value;
 }
 
 const COLLATION_PATTERN = /^(?:C|POSIX|[a-zA-Z]{2,3}(?:_[a-zA-Z0-9]{2,8})?(?:\.[a-zA-Z0-9-]{2,16})?(?:@[a-zA-Z0-9]{1,16})?|C\.[a-zA-Z0-9-]{2,16})$/;
 
-export function databaseCollation(value: unknown): string | undefined {
+/** A MySQL collation is named after its character set, such as utf8mb4_0900_ai_ci or latin1_swedish_ci. */
+const MYSQL_COLLATION_PATTERN = /^[a-z0-9]{2,16}_[a-z0-9_]{1,46}$/;
+
+/** `charset` is the one the same request names: a MySQL collation must belong to it. */
+export function databaseCollation(value: unknown, engine: DatabaseEngine = 'postgres', charset?: string): string | undefined {
   if (value === undefined || value === '') return undefined;
+  if (engine === 'mysql') {
+    const set = typeof value === 'string' ? MYSQL_LOGICAL_DATABASE_CHARSETS.find(name => value.startsWith(name + '_')) : undefined;
+    if (typeof value !== 'string' || !MYSQL_COLLATION_PATTERN.test(value) || !set || (charset !== undefined && set !== charset)) {
+      throw new DatabaseAdminError('Provide a MySQL collation of the chosen character set (for example utf8mb4_0900_ai_ci), or leave it empty for the server default.');
+    }
+    return value;
+  }
   if (
     typeof value !== 'string' ||
     value.length > 64 ||
@@ -275,6 +306,10 @@ export function databaseUserType(value: unknown): DatabaseUserType {
 }
 export function databaseUserName(value: unknown, type?: DatabaseUserType): string {
   if (type === 'BUILT_IN') return databaseObjectName(value);
+  return iamPrincipal(value, type);
+}
+
+function iamPrincipal(value: unknown, type?: DatabaseUserType): string {
   if (typeof value !== 'string' || value.length > 254 || !/^[a-zA-Z0-9_.@+-]+$/.test(value)) {
     throw new DatabaseAdminError('Provide a valid database user name.');
   }
@@ -283,6 +318,60 @@ export function databaseUserName(value: unknown, type?: DatabaseUserType): strin
     throw new DatabaseAdminError('Provide the IAM principal email.');
   }
   return type === 'CLOUD_IAM_SERVICE_ACCOUNT' ? value.replace(/\.gserviceaccount\.com$/, '') : value;
+}
+
+/** MySQL keeps user names to 32 characters. */
+export const MYSQL_USER_NAME_MAX = 32;
+
+/**
+ * The user a create request names, per engine: `name` is how Cloud SQL lists it afterwards, `email`
+ * (MySQL IAM users only) is what Cloud SQL takes to create it. MySQL lists an IAM principal by the part
+ * of its email before `@`; PostgreSQL takes and lists the same name.
+ */
+export function databaseUserToCreate(value: unknown, type: DatabaseUserType, engine: DatabaseEngine = 'postgres'):
+  { name: string; email?: string } {
+  if (engine !== 'mysql') return { name: databaseUserName(value, type) };
+  if (type === 'BUILT_IN') {
+    const name = databaseObjectName(value);
+    if (name.length > MYSQL_USER_NAME_MAX) {
+      throw new DatabaseAdminError(`Use a MySQL user name of up to ${MYSQL_USER_NAME_MAX} characters.`);
+    }
+    return { name };
+  }
+  iamPrincipal(value, type);
+  const email = type === 'CLOUD_IAM_SERVICE_ACCOUNT' && /\.iam$/.test(value as string)
+    ? `${value as string}.gserviceaccount.com` : value as string;
+  const name = email.replace(/@.*$/, '');
+  if (name.length > MYSQL_USER_NAME_MAX) {
+    throw new DatabaseAdminError(`MySQL keeps user names to ${MYSQL_USER_NAME_MAX} characters, and the part of this email before @ is longer.`);
+  }
+  return { name, email };
+}
+
+/** The host Soldeck gives a MySQL password user: any host, as Cloud SQL's own console does. PostgreSQL users have none. */
+export function builtInUserHost(engine: DatabaseEngine | null | undefined): string | undefined {
+  return engine === 'mysql' ? '%' : undefined;
+}
+
+/** The administrator user every Cloud SQL instance of the engine starts with. */
+export function defaultAdminUser(engine: DatabaseEngine): 'postgres' | 'root' {
+  return engine === 'mysql' ? 'root' : 'postgres';
+}
+
+/** Database and user names that belong to the engine itself. */
+export function isSystemDatabaseObjectName(name: string, engine: DatabaseEngine | null | undefined): boolean {
+  const lower = name.toLowerCase();
+  if (engine === 'mysql') {
+    return ['root', 'mysql', 'sys', 'information_schema', 'performance_schema'].includes(lower) || /^(cloudsql|mysql\.)/.test(lower);
+  }
+  return ['postgres', 'template0', 'template1'].includes(lower) || /^(cloudsql|pg_)/.test(lower);
+}
+
+/** Copyable connection details per engine: the Cloud SQL Auth Proxy listens on 127.0.0.1 at the engine's port. */
+export function connectionUrlTemplate(engine: DatabaseEngine | null, host = '127.0.0.1', requireTls = false): string {
+  const port = databasePort(engine ?? 'postgres');
+  if (engine === 'mysql') return `mysql://<USER>:<PASSWORD>@${host}:${port}/<DATABASE>${requireTls ? '?ssl-mode=REQUIRED' : ''}`;
+  return `postgresql://<USER>:<PASSWORD>@${host}:${port}/<DATABASE>${requireTls ? '?sslmode=require' : ''}`;
 }
 export function requireDatabaseConfirmation(target: DatabaseTarget, value: unknown): void {
   if (target.protectionTier === 'protected' && (!target.environmentName || value !== target.environmentName)) {
@@ -300,7 +389,9 @@ export function iamUserGrantSql(
   roleName: string,
   mode: 'app' | 'migrations' = 'app',
   ownerRole = 'postgres',
+  engine: DatabaseEngine = 'postgres',
 ): string {
+  if (engine === 'mysql') return mysqlIamUserGrantSql(roleName, mode);
   const quoted = `"${roleName.replaceAll('"', '""')}"`;
   const owner = `"${ownerRole.replaceAll('"', '""')}"`;
   const schemaPriv = mode === 'migrations' ? 'USAGE, CREATE' : 'USAGE';
@@ -311,4 +402,17 @@ export function iamUserGrantSql(
     `ALTER DEFAULT PRIVILEGES FOR ROLE ${owner} IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${quoted};`,
     `ALTER DEFAULT PRIVILEGES FOR ROLE ${owner} IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO ${quoted};`,
   ].join('\n');
+}
+
+/**
+ * The MySQL statements for the same two modes. MySQL grants are per database, so `<DATABASE>` is left
+ * for the reader to fill in; Cloud SQL lists IAM users with host `%`. Runtime access is the four data
+ * statements; migrations also get the statements that change tables.
+ */
+function mysqlIamUserGrantSql(userName: string, mode: 'app' | 'migrations'): string {
+  const user = `'${userName.replaceAll('\\', '\\\\').replaceAll("'", "''")}'@'%'`;
+  const privileges = mode === 'migrations'
+    ? 'SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES, CREATE VIEW, SHOW VIEW'
+    : 'SELECT, INSERT, UPDATE, DELETE';
+  return `GRANT ${privileges} ON \`<DATABASE>\`.* TO ${user};`;
 }

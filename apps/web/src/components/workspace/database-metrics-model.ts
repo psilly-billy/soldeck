@@ -2,6 +2,7 @@
  * Pure helpers for the database Metrics panel: what each Cloud Monitoring card shows, how a value
  * reads, when it counts as high, and the geometry of its SVG sparkline.
  */
+import { databaseEngineLabel, type DatabaseEngine } from '../../../../../packages/core/src/database-engines';
 import type {
   DatabaseMetricKey,
   DatabaseMetricPoint,
@@ -33,7 +34,7 @@ export const DATABASE_METRIC_CARD_META: Record<DatabaseMetricKey, MetricCardMeta
   connections: {
     key: 'connections',
     label: 'Connections',
-    description: 'Open PostgreSQL connections, including idle ones.',
+    description: 'Open database connections, including idle ones.',
   },
   replicationLag: {
     key: 'replicationLag',
@@ -41,6 +42,14 @@ export const DATABASE_METRIC_CARD_META: Record<DatabaseMetricKey, MetricCardMeta
     description: 'Longest delay, in seconds, before a replica caught up, over the selected time range.',
   },
 };
+
+export function metricCardMeta(key: DatabaseMetricKey, engine?: DatabaseEngine): MetricCardMetadata {
+  const base = DATABASE_METRIC_CARD_META[key];
+  if (key === 'connections' && engine) {
+    return { ...base, description: `Open ${databaseEngineLabel(engine)} connections, including idle ones.` };
+  }
+  return base;
+}
 
 export function formatMetricValue(
   value: number | null,

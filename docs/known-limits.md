@@ -25,9 +25,9 @@ Check what Soldeck does not do today, so you can decide whether it fits before y
 - **After an upgrade of the Google provider, a setting may be named once.** A setting the new provider version reads for the first time can look changed outside Soldeck in the first preview after the upgrade.
 - **Only services Soldeck created in the same environment can be allowed to call a service.** A job, an existing (adopted) service, or a service in another environment cannot be chosen; grant them the Cloud Run invoker role in Google Cloud yourself. An Internal service cannot be called this way at all, because Soldeck gives services no route through the project's network.
 - **Sizes are presets.** A service or job gets 1 or 2 CPUs and 512Mi, 1Gi, 2Gi or 4Gi of memory. Choosing 4Gi needs 2 CPUs.
-- **PostgreSQL only.** Databases are Cloud SQL for PostgreSQL, versions 13 to 18. There is no MySQL and no SQL Server.
+- **PostgreSQL and MySQL only.** Databases are Cloud SQL for PostgreSQL (versions 13 to 18) or MySQL (versions 8.0 and 8.4). MySQL 5.7 and SQL Server are not offered. A database keeps the engine it was created with: create a new database to switch engines. Slow query logging, statement tracking and custom memory flags (`work_mem`, `maintenance_work_mem`) are PostgreSQL only; MySQL databases do not have them in Soldeck (flags added in Google Cloud are kept).
 - **Three database sizes.** `micro`, `small` and `medium`. Read replicas are `small` or `medium`.
-- **Managed databases have no public IP address.** Cloud SQL instances and read replicas Soldeck creates use private IP only (`ipv4_enabled = false`), so you cannot connect with `psql` or run migrations directly from your laptop. Services and jobs bound to the database in the same environment connect over its private VPC (use a bound Cloud Run job under **Connections → Migration jobs** to run migrations), you can import or export through a Cloud Storage bucket, and `cloud-sql-proxy --private-ip` works from a machine with VPC reachability (such as a VM in that VPC, VPN or Interconnect). See [Databases](databases.md#connect-a-service-or-job).
+- **Managed databases have no public IP address.** Cloud SQL instances and read replicas Soldeck creates use private IP only (`ipv4_enabled = false`), so you cannot connect with `psql` or `mysql` or run migrations directly from your laptop. Services and jobs bound to the database in the same environment connect over its private VPC (use a bound Cloud Run job under **Connections → Migration jobs** to run migrations), you can import or export through a Cloud Storage bucket, and `cloud-sql-proxy --private-ip` works from a machine with VPC reachability (such as a VM in that VPC, VPN or Interconnect). See [Databases](databases.md#connect-a-service-or-job).
 - **Each environment's private network uses a fixed `10.8.0.0/24` range.** Soldeck creates its own VPC per environment when a database is present and does not support attaching to an existing or shared VPC. Because the subnet is always `10.8.0.0/24`, it cannot be peered with another VPC whose address range overlaps.
 - **Job schedules are UTC only.** Scheduled Cloud Run jobs always run in `Etc/UTC`; you cannot pick another time zone. See [Jobs and schedules](jobs-and-schedules.md#adding-and-managing-a-schedule).
 - **Three storage classes for buckets.** Standard, Nearline and Archive.
@@ -143,7 +143,7 @@ See [Deploys from GitHub](github-deploys.md).
 
 - **Starter blueprints install no application.** "Web app with PostgreSQL" and "Scheduled ETL" run a placeholder image until you deploy your own. "n8n automation" and "Self-hosted analytics" deploy the public n8n and Umami images instead.
 - **Secrets without a value stay empty until you set one.** A blueprint with a database fills the secrets its database setup makes; `-config` is created empty.
-- **No WordPress blueprint.** WordPress needs MySQL or MariaDB; Soldeck creates PostgreSQL only.
+- **Blueprints are PostgreSQL only.** There are no MySQL blueprints (and no WordPress blueprint).
 
 See [Launch a blueprint](blueprints.md).
 

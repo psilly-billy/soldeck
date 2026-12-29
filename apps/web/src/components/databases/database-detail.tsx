@@ -45,6 +45,7 @@ import {
 import {
   DatabaseInstanceOverview, useDatabaseManage,
 } from '@/components/workspace/database-manage';
+import { resolvedDatabaseEngine } from '@/components/workspace/database-manage-model';
 import { DatabaseMetricsPanel } from '@/components/workspace/database-metrics-panel';
 import { LiveActivityBar } from '@/components/workspace/live-activity';
 import type { WorkspaceResource } from '@/components/workspace/model';
@@ -277,6 +278,7 @@ function LiveDatabaseDetail({ resource, base, tab, setTab, settings, dangerZone,
   });
   const details = manage.details;
   const observed = observation.data?.databaseOverview;
+  const engine = resolvedDatabaseEngine(details?.data, resource, observed);
 
   const overview = !details?.data && !observed ? (
     details?.error
@@ -334,7 +336,7 @@ function LiveDatabaseDetail({ resource, base, tab, setTab, settings, dangerZone,
       )}
       <section className="grid gap-3" aria-label="Metrics">
         <h2 className="text-sm font-semibold tracking-tight text-foreground">Metrics</h2>
-        {tab === OBSERVABILITY_TAB && <DatabaseMetricsPanel databaseId={resource.id} />}
+        {tab === OBSERVABILITY_TAB && <DatabaseMetricsPanel databaseId={resource.id} engine={engine} />}
       </section>
       <ObservationLogs observation={observation} kind="database" />
     </div>

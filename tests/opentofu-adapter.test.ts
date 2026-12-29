@@ -594,7 +594,7 @@ describe('OpenTofu structural adapter', () => {
         min_instances: 0, max_instances: 5, ingress: 'public', allow_unauthenticated: false } },
       jobs: { job: { name: 'cleanup', cpu: '2', memory: '1Gi', command: ['/bin/sh'], args: ['-c', 'exit 0'],
         schedule: '0 3 * * *' } },
-      databases: { db: { name: 'postgres', postgres_version: 'POSTGRES_16', tier: 'small',
+      databases: { db: { name: 'postgres', database_version: 'POSTGRES_16', tier: 'small',
         storage_gb: 20, bound_workloads: ['public-api'], read_replicas: [], deletion_protection: false } },
       secrets: { secret: { name: 'config', bound_workloads: ['public-api'], has_value: true, version: '7' } },
       buckets: { bucket: { name: 'example-assets', storage_class: 'NEARLINE', bound_workloads: ['cleanup'] } },
@@ -657,6 +657,46 @@ describe('OpenTofu structural adapter', () => {
       const { planRef } = await adapter.planEnvironment(execution, resourcesWithExternal);
       await expect(adapter.applyEnvironment(execution, planRef)).rejects.toThrow('External database bindings changed');
       expect(execute.mock.calls.flatMap(([args]) => args[0])).not.toContain('apply');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('binds an external MySQL instance with its own socket, port, IAM flag and user name', async () => {
+    const root = await mkdtemp(join(dirname(fileURLToPath(import.meta.url)), '.tofu-test-'));
+    const id = 'e367b975-f1dc-459f-862b-c2a78c32973f';
+    const identity = { id, projectId: environment.projectId, region: environment.region, instanceName: 'shop' };
+    const execution = { ...environment, externalDatabaseIdentities: [identity] };
+    const resourcesWithExternal = resources.map(resource => resource.resourceType === 'service'
+      ? { ...resource, spec: { ...resource.spec, externalDatabaseIds: [id] } } : resource);
+    const inspectExternalDatabase = vi.fn().mockResolvedValue({
+      connectionName: `${identity.projectId}:${identity.region}:${identity.instanceName}`,
+      region: identity.region, databaseVersion: 'MYSQL_8_0_31', ipAddresses: [{ type: 'PRIMARY', ipAddress: '192.0.2.3' }],
+      // The PostgreSQL spelling on a MySQL instance is no IAM login.
+      settings: { databaseFlags: [{ name: 'cloudsql_iam_authentication', value: 'on' }, { name: 'cloudsql.iam_authentication', value: 'off' }] },
+    });
+    let tfvars: { services: Record<string, { external_database_json: string; cloud_sql_instances: string[] }> } | undefined;
+    const execute = vi.fn(async (args: readonly string[], { cwd }: { cwd: string }) => {
+      if (args[0] === 'init') await writeFile(join(cwd, '.terraform.lock.hcl'), '');
+      if (args[0] === 'plan') {
+        tfvars = JSON.parse(await readFile(join(cwd, 'terraform.tfvars.json'), 'utf8'));
+        await writeFile(join(cwd, args.find(arg => arg.startsWith('-out='))!.slice(5)), '');
+        return JSON.stringify({ type: 'change_summary', changes: { add: 0, change: 0, remove: 0 } });
+      }
+      return args[0] === 'show' ? showPlan() : '';
+    });
+    try {
+      const adapter = new GcpOpenTofuStructuralAdapter({
+        stateBucket: 'soldeck-state', artifactStore: new InMemoryStructuralArtifactStore(), workDirectory: root,
+        accessToken: async () => 'test', execute, inspectExternalDatabase,
+      });
+      await adapter.planEnvironment(execution, resourcesWithExternal);
+      expect(tfvars?.services.api.cloud_sql_instances).toEqual(['example-project:us-central1:shop']);
+      expect(JSON.parse(tfvars!.services.api.external_database_json)).toEqual({ [id]: {
+        connectionName: 'example-project:us-central1:shop', connectionMode: 'cloudsql_socket',
+        socketPath: '/cloudsql/example-project:us-central1:shop', port: 3306,
+        iamUsername: expect.stringMatching(/^sdw-[0-9a-f]{26}$/), engine: 'mysql',
+      } });
     } finally {
       await rm(root, { recursive: true, force: true });
     }

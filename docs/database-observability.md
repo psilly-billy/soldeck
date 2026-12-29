@@ -48,7 +48,7 @@ Each metric uses a cross-series reducer (the rule that combines values across mu
 | `cpu` | `database/cpu/utilization` | `REDUCE_MEAN` | `ratio` | Shown as a percentage in the UI. |
 | `memory` | `database/memory/utilization` | `REDUCE_MEAN` | `ratio` | Shown as a percentage in the UI. |
 | `disk` | `database/disk/utilization` | `REDUCE_MEAN` | `ratio` | Shown as a percentage in the UI. |
-| `connections` | `database/postgresql/num_backends` | `REDUCE_SUM` | `count` | Labelled **Connections** (includes idle PostgreSQL backend sessions, not only active queries). |
+| `connections` | `database/postgresql/num_backends` (PostgreSQL) or `database/network/connections` (MySQL) | `REDUCE_SUM` | `count` | Labelled **Connections** (includes idle sessions, not only active queries). |
 | `replicationLag` | `database/replication/replica_lag` | `REDUCE_MAX` | `seconds` | Negative Cloud SQL sentinel (placeholder) values mean replication is inactive. Soldeck sets `replicationInactive: true` and excludes negative values from numeric summaries. |
 
 ## Limits and errors

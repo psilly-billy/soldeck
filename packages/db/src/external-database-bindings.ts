@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 import { InvalidManagedResource, type OpenTofuEnvironment } from '../../core/src/managed-resources';
 import { foreignInstallSql } from './physical-ownership';
+import { BINDABLE_EXTERNAL_DATABASE_VERSION_SQL } from '../../core/src/database-engines';
 
 type Identity = NonNullable<OpenTofuEnvironment['externalDatabaseIdentities']>[number];
 
@@ -19,7 +20,7 @@ export async function resolveExternalDatabaseIdentities(
     JOIN external_resources er ON (er.organization_id, er.cloud_target_id) = (ct.organization_id, ct.id)
     WHERE e.organization_id = $1 AND e.id = $2 AND er.id = ANY($3::uuid[])
       AND ct.disconnected_at IS NULL AND er.resource_type = 'database'
-      AND er.metadata->>'databaseVersion' ~ '^POSTGRES_(1[3-8])$'
+      AND er.metadata->>'databaseVersion' ~ $4
       -- Never bind (and so create users in) a database another Soldeck install manages.
       AND NOT ${foreignInstallSql('er')}
       AND NOT EXISTS (
@@ -36,9 +37,9 @@ export async function resolveExternalDatabaseIdentities(
           ))
       )
     ORDER BY er.id
-    FOR SHARE OF er, ct`, [organizationId, environmentId, uniqueIds]);
+    FOR SHARE OF er, ct`, [organizationId, environmentId, uniqueIds, BINDABLE_EXTERNAL_DATABASE_VERSION_SQL]);
   if (rows.length !== uniqueIds.length) {
-    throw new InvalidManagedResource("Some external databases are unavailable. Select synced PostgreSQL databases on this Environment's connected project.");
+    throw new InvalidManagedResource("Some external databases are unavailable. Select synced PostgreSQL or MySQL databases on this Environment's connected project.");
   }
   return rows;
 }

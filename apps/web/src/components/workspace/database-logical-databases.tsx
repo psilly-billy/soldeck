@@ -2,7 +2,12 @@
 
 import { useState, type FormEvent } from 'react';
 import type { LogicalDatabase } from '@soldeck/core';
-import { LOGICAL_DATABASE_CHARSETS, type AdminMutationResult } from '../../../../../packages/core/src/database-admin';
+import type { DatabaseEngine } from '../../../../../packages/core/src/database-engines';
+import {
+  LOGICAL_DATABASE_CHARSETS_BY_ENGINE,
+  isSystemDatabaseObjectName,
+  type AdminMutationResult,
+} from '../../../../../packages/core/src/database-admin';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
@@ -10,13 +15,15 @@ import { sendWithOverrides } from '@/lib/api';
 import { Field } from './primitives';
 import { type Mutate, type ReportAdminResult, Section, DeletePrompt } from './database-panel-parts';
 
-export function LogicalDatabases({ url, data, environmentName, busy, mutate, reportAdminResult }: {
-  url: string; data: LogicalDatabase[]; environmentName?: string; busy: boolean; mutate: Mutate; reportAdminResult: ReportAdminResult;
+export function LogicalDatabases({ url, data, engine = 'postgres', environmentName, busy, mutate, reportAdminResult }: {
+  url: string; data: LogicalDatabase[]; engine?: DatabaseEngine; environmentName?: string; busy: boolean; mutate: Mutate; reportAdminResult: ReportAdminResult;
 }) {
   const [name, setName] = useState('');
   const [charset, setCharset] = useState('');
   const [collation, setCollation] = useState('');
   const [deleting, setDeleting] = useState<string | null>(null);
+  const isMysql = engine === 'mysql';
+  const charsets = LOGICAL_DATABASE_CHARSETS_BY_ENGINE[engine];
   async function add(event: FormEvent) {
     event.preventDefault();
     const payload: Record<string, string> = { name: name.trim() };
@@ -39,7 +46,7 @@ export function LogicalDatabases({ url, data, environmentName, busy, mutate, rep
           <p className="break-all font-mono">{database.name}</p>
           <p className="text-xs text-muted-foreground">{[database.charset, database.collation].filter(Boolean).join(' · ')}</p>
         </div>
-        {!['postgres', 'template0', 'template1'].includes(database.name.toLowerCase()) && !/^(cloudsql|pg_)/i.test(database.name) &&
+        {!isSystemDatabaseObjectName(database.name, engine) &&
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => setDeleting(database.name)}>Delete</Button>}
       </li>)}
     </ul>
@@ -53,19 +60,25 @@ export function LogicalDatabases({ url, data, environmentName, busy, mutate, rep
       <Field label="New database name">
         <Input required value={name} onChange={event => setName(event.target.value)} autoComplete="off" />
       </Field>
-      <Field label="Charset" optional>
+      <Field label={isMysql ? 'Character set' : 'Charset'} optional hint={isMysql ? 'Leave empty for the server default (utf8mb4).' : undefined}>
         <NativeSelect value={charset} onChange={event => setCharset(event.target.value)}>
-          <NativeSelectOption value="">Cloud SQL default</NativeSelectOption>
-          {LOGICAL_DATABASE_CHARSETS.map(item => (
+          <NativeSelectOption value="">{isMysql ? 'Server default' : 'Cloud SQL default'}</NativeSelectOption>
+          {charsets.map(item => (
             <NativeSelectOption key={item} value={item}>{item}</NativeSelectOption>
           ))}
         </NativeSelect>
       </Field>
-      <Field label="Collation" optional hint="Must match Cloud SQL template1 (typically en_US.UTF8).">
+      <Field
+        label="Collation"
+        optional
+        hint={isMysql
+          ? 'Optional collation for the chosen character set (for example utf8mb4_0900_ai_ci). Leave empty for the server default.'
+          : 'Must match Cloud SQL template1 (typically en_US.UTF8).'}
+      >
         <Input
           value={collation}
           onChange={event => setCollation(event.target.value)}
-          placeholder="en_US.UTF8"
+          placeholder={isMysql ? 'utf8mb4_0900_ai_ci' : 'en_US.UTF8'}
           maxLength={64}
           autoComplete="off"
           className="font-mono text-xs"

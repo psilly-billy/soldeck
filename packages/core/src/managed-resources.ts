@@ -520,6 +520,8 @@ export interface ResolvedExternalDatabaseBinding {
   connectionName: string;
   iamAuthEnabled: boolean;
   connectionMode: 'cloudsql_socket' | 'private_tcp';
+  /** Cloud SQL's `databaseVersion` (`POSTGRES_16`, `MYSQL_8_0_31`); it names the engine. Missing means PostgreSQL. */
+  databaseVersion?: string;
   privateIp?: string;
   privateNetwork?: string;
 }

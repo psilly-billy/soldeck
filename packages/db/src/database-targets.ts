@@ -11,7 +11,8 @@ export async function resolveDatabaseTarget(db: Pool | PoolClient, organizationI
     SELECT mr.organization_id AS "organizationId", mr.id, mr.name, ct.project_id AS "projectId",
       COALESCE(mr.applied_spec->>'region', ct.default_region) AS region,
       ct.id AS "cloudTargetId", e.application_id AS "applicationId", e.id AS "environmentId",
-      e.name AS "environmentName", e.protection_tier AS "protectionTier", ct.disconnected_at IS NOT NULL AS disconnected
+      e.name AS "environmentName", e.protection_tier AS "protectionTier", ct.disconnected_at IS NOT NULL AS disconnected,
+      CASE WHEN mr.applied_spec ? 'mysqlVersion' THEN 'mysql' ELSE 'postgres' END AS engine
     FROM managed_resources mr JOIN environments e ON (e.organization_id,e.id)=(mr.organization_id,mr.environment_id)
     JOIN cloud_targets ct ON (ct.organization_id,ct.id)=(e.organization_id,e.cloud_target_id)
     WHERE mr.organization_id=$1 AND mr.id=$2 AND mr.resource_type='database' AND mr.applied_spec IS NOT NULL
@@ -21,7 +22,9 @@ export async function resolveDatabaseTarget(db: Pool | PoolClient, organizationI
     const external = await db.query<DatabaseTarget & { disconnected: boolean }>(`
       SELECT er.organization_id AS "organizationId", er.id, er.native_name AS name, ct.project_id AS "projectId", er.region,
         ct.id AS "cloudTargetId", NULL AS "applicationId", NULL AS "environmentId", NULL AS "environmentName",
-        NULL AS "protectionTier", ct.disconnected_at IS NOT NULL AS disconnected
+        NULL AS "protectionTier", ct.disconnected_at IS NOT NULL AS disconnected,
+        CASE WHEN er.metadata->>'databaseVersion' LIKE 'MYSQL!_%' ESCAPE '!' THEN 'mysql'
+          WHEN er.metadata->>'databaseVersion' LIKE 'POSTGRES!_%' ESCAPE '!' THEN 'postgres' END AS engine
       FROM external_resources er JOIN cloud_targets ct ON (ct.organization_id,ct.id)=(er.organization_id,er.cloud_target_id)
       WHERE er.organization_id=$1 AND er.id=$2 AND er.resource_type='database'
         AND NOT ${foreignInstallSql('er')}

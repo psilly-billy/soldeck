@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import type { DatabaseEngine } from '../../../../../packages/core/src/database-engines';
 import {
   DATABASE_METRIC_ERROR_MESSAGES,
   DATABASE_METRICS_WINDOWS,
@@ -16,26 +17,28 @@ import { ApiError, errorMessage, fetchJson, isAbortError } from '@/lib/api';
 import { cn } from 'cn';
 import {
   buildSparklineGeometry,
-  DATABASE_METRIC_CARD_META,
   databaseMetricLevel,
   formatMetricValue,
+  metricCardMeta,
 } from './database-metrics-model';
 import { InlineAlert, StatusPill, TEXT_TONE } from './primitives';
 
 function MetricSparkline({
   series,
+  engine,
   startTime,
   endTime,
   alignmentPeriodSeconds,
   toneClass,
 }: {
   series: DatabaseMetricSeries;
+  engine?: DatabaseEngine;
   startTime: string;
   endTime: string;
   alignmentPeriodSeconds: number;
   toneClass?: string;
 }) {
-  const meta = DATABASE_METRIC_CARD_META[series.key];
+  const meta = metricCardMeta(series.key, engine);
   const geometry = buildSparklineGeometry(series.points, 240, 56, {
     startTime,
     endTime,
@@ -103,16 +106,18 @@ function MetricSparkline({
 
 function MetricCard({
   series,
+  engine,
   startTime,
   endTime,
   alignmentPeriodSeconds,
 }: {
   series: DatabaseMetricSeries;
+  engine?: DatabaseEngine;
   startTime: string;
   endTime: string;
   alignmentPeriodSeconds: number;
 }) {
-  const meta = DATABASE_METRIC_CARD_META[series.key];
+  const meta = metricCardMeta(series.key, engine);
   const errorText = series.errorCode
     ? DATABASE_METRIC_ERROR_MESSAGES[series.errorCode]
     : 'Metric could not be loaded.';
@@ -176,6 +181,7 @@ function MetricCard({
         <>
           <MetricSparkline
             series={series}
+            engine={engine}
             startTime={startTime}
             endTime={endTime}
             alignmentPeriodSeconds={alignmentPeriodSeconds}
@@ -208,9 +214,11 @@ function MetricCard({
 
 export function DatabaseMetricsPanel({
   databaseId,
+  engine,
   refreshKey = 0,
 }: {
   databaseId: string;
+  engine?: DatabaseEngine;
   refreshKey?: number;
 }) {
   const [window, setWindow] = useState<DatabaseMetricsWindow>('1h');
@@ -322,6 +330,7 @@ export function DatabaseMetricsPanel({
               <MetricCard
                 key={series.key}
                 series={series}
+                engine={engine}
                 startTime={activeData.startTime}
                 endTime={activeData.endTime}
                 alignmentPeriodSeconds={activeData.alignmentPeriodSeconds}

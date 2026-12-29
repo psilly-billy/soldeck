@@ -4,6 +4,7 @@ import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
+import { MAX_CONNECTIONS_RANGE, databaseEngineLabel } from '../../../../../packages/core/src/database-engines';
 import { databaseAvailabilityTypes } from '../../../../../packages/core/src/managed-extras';
 import { POINT_IN_TIME_RECOVERY_COST } from '../../../../../packages/core/src/gcp-prices';
 import { generateNextReplicaName } from './database-manage-model';
@@ -62,6 +63,10 @@ export function DatabaseSettingsFields({ values, set, region, protectedEnvironme
   ];
   const requestedStorage = wholeNumber(values.storageGb);
   const defaultLimit = defaultGrowthLimit(values.storageGb);
+  const isMysql = values.databaseEngine === 'mysql';
+  const engineName = databaseEngineLabel(values.databaseEngine);
+  const connectionsRange = MAX_CONNECTIONS_RANGE[values.databaseEngine];
+  const postgresOnlyHint = 'PostgreSQL setting. MySQL databases do not have it.';
   const storageLimitPresets: readonly PresetOption[] = [
     { value: '', label: defaultLimit === undefined ? 'Default (twice the size, at least 100 GB)' : `Default: ${defaultLimit} GB (twice the size, at least 100 GB)` },
     ...STORAGE_LIMIT_PRESETS.map(option => {
@@ -202,40 +207,43 @@ export function DatabaseSettingsFields({ values, set, region, protectedEnvironme
         <div className="grid items-start gap-3 border-t border-border/70 pt-3 sm:grid-cols-2">
           <PresetSelectField
             label="Maximum connections"
-            hint="Override PostgreSQL max_connections."
+            hint={`Override ${engineName} max_connections (${connectionsRange.min} to ${connectionsRange.max}).`}
             value={values.maxConnections}
             options={MAX_CONNECTIONS_PRESETS}
             onChange={next => set('maxConnections', next)}
-            customInputProps={{ type: 'number', min: 14, max: 262140, placeholder: 'e.g. 150' }}
+            customInputProps={{ type: 'number', min: connectionsRange.min, max: connectionsRange.max, placeholder: 'e.g. 150' }}
           />
           <PresetSelectField
             label="Slow query logging"
-            hint="Record slow queries to Cloud Logging."
+            hint={isMysql ? postgresOnlyHint : 'Record slow queries to Cloud Logging.'}
             value={values.logMinDurationMs}
             options={SLOW_QUERY_PRESETS}
+            disabled={isMysql}
             onChange={next => set('logMinDurationMs', next)}
             customInputProps={{ type: 'number', min: -1, max: 2147483647, placeholder: 'Milliseconds (-1 disables)' }}
           />
-          <Field label="Work memory (work_mem, KB)" optional hint="Per-operation sort/hash memory (64–2147483647 KB).">
+          <Field label="Work memory (work_mem, KB)" optional hint={isMysql ? postgresOnlyHint : 'Per-operation sort/hash memory (64–2147483647 KB).'}>
             <Input
               type="number"
               inputMode="numeric"
               min={64}
               max={2147483647}
               step={1}
+              disabled={isMysql}
               value={values.flagWorkMem}
               onChange={event => set('flagWorkMem', event.target.value)}
               placeholder="Cloud SQL default"
               className={MONO_INPUT}
             />
           </Field>
-          <Field label="Maintenance work memory (maintenance_work_mem, KB)" optional hint="VACUUM/index memory (1024–2147483647 KB).">
+          <Field label="Maintenance work memory (maintenance_work_mem, KB)" optional hint={isMysql ? postgresOnlyHint : 'VACUUM/index memory (1024–2147483647 KB).'}>
             <Input
               type="number"
               inputMode="numeric"
               min={1024}
               max={2147483647}
               step={1}
+              disabled={isMysql}
               value={values.flagMaintenanceWorkMem}
               onChange={event => set('flagMaintenanceWorkMem', event.target.value)}
               placeholder="Cloud SQL default"
@@ -243,8 +251,8 @@ export function DatabaseSettingsFields({ values, set, region, protectedEnvironme
             />
           </Field>
           <div className="sm:col-span-2 sm:max-w-xs">
-            <Field label="Query statistics (pg_stat_statements)" hint="Track execution stats across queries.">
-              <NativeSelect value={values.pgStatStatements} onChange={event => set('pgStatStatements', event.target.value)}>
+            <Field label="Query statistics (pg_stat_statements)" hint={isMysql ? postgresOnlyHint : 'Track execution stats across queries.'}>
+              <NativeSelect value={values.pgStatStatements} disabled={isMysql} onChange={event => set('pgStatStatements', event.target.value)}>
                 <NativeSelectOption value="">Cloud SQL default</NativeSelectOption>
                 <NativeSelectOption value="true">Top-level statements</NativeSelectOption>
                 <NativeSelectOption value="false">Disabled</NativeSelectOption>
