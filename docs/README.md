@@ -138,6 +138,7 @@ Short records of why Soldeck is built the way it is.
 | [ADR 0023](adr/0023-domains-on-an-environment-load-balancer.md) | A domain is a setting of a service; all domains of an environment share one HTTPS load balancer that the environment's change creates, with a certificate per domain |
 | [ADR 0024](adr/0024-a-service-may-answer-only-on-its-domains.md) | A service with domains may close its `run.app` address to the internet; this is a tick on the domains, not a fourth reach, and it excludes callers and own-address variables |
 | [ADR 0025](adr/0025-pubsub-topics.md) | A Pub/Sub topic is a resource of an environment that names who publishes and who receives; grants are per topic and per subscription, pushes sign in as one delivery account per environment, and delivery settings are fixed |
+| [ADR 0026](adr/0026-budget-alerts-live-in-google-cloud.md) | A budget alert is written straight to the project's billing account and read back; Soldeck changes only monthly budgets for that one project, sends only the fields its form shows, and asks the billing account for the permission |
 
 ## Project pages
 

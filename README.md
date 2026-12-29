@@ -31,9 +31,9 @@ Soldeck creates, changes and deletes these, as your Google account:
 - Secret Manager secrets
 - Pub/Sub topics, with publisher grants and push or pull subscriptions
 - what those need: a service account for each service and job, the private network a database uses, the image repository and builds for deploys from GitHub, a pull-through repository for images from ghcr.io and quay.io, and for custom domains an HTTPS load balancer or a domain mapping
-- in a project: who has which role, service accounts, and which APIs are on; also new projects and their billing link
+- in a project: who has which role, service accounts, which APIs are on, and monthly budget alerts; also new projects and their billing link
 
-Soldeck does not manage virtual machines, GKE clusters, load balancers and DNS beyond what a service's own domains need, queues (Cloud Tasks), MySQL or SQL Server databases, budgets, or anything outside Google Cloud. The project map shows networks, load balancers, virtual machines, GKE clusters and DNS, read-only. Resources in your projects that Soldeck did not create are listed: you can run day-to-day actions on them or delete them, but not change their settings. See [Known limits](docs/known-limits.md).
+Soldeck does not manage virtual machines, GKE clusters, load balancers and DNS beyond what a service's own domains need, queues (Cloud Tasks), MySQL or SQL Server databases, or anything outside Google Cloud. The project map shows networks, load balancers, virtual machines, GKE clusters and DNS, read-only. Resources in your projects that Soldeck did not create are listed: you can run day-to-day actions on them or delete them, but not change their settings. See [Known limits](docs/known-limits.md).
 
 ## What it does
 
@@ -79,7 +79,7 @@ Everything in this list works today. Each line links to its guide.
 
 - Shows who has access to a project, adds and removes members, grants and revokes roles, and creates service accounts. [Guide](docs/access.md)
 - Lists the project's APIs and turns one on or off. [Guide](docs/apis.md)
-- Shows the billing link and budgets of a project, a rough monthly estimate, and links to Google's billing report for your actual spend. [Guide](docs/billing-and-cost.md)
+- Shows the billing link and budgets of a project, a rough monthly estimate, monthly budget alerts you set, edit and delete, and links to Google's billing report for your actual spend. [Guide](docs/billing-and-cost.md)
 
 **What is already in your project**
 
@@ -153,7 +153,6 @@ The [documentation index](docs/README.md) has a reading path for each kind of re
 
 These are plans, not promises, and have no dates.
 
-- Budget alerts set from Soldeck. Today the cost page links to Google's budgets page.
 - More database options: MySQL, and more PostgreSQL settings.
 - Kubernetes (GKE) clusters and workloads.
 

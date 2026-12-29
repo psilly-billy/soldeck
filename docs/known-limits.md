@@ -93,7 +93,7 @@ Image cleanup sees only Cloud Run in the same project. How it works: [Keep old i
 - **Prices before you create something are approximate.** The forms, the blueprint launch and the change preview show about what a month costs, from Google's list prices for the project's region on the date shown. They leave out requests, network traffic, storage and backups as they are used, taxes, free allowances and discounts, and they do not know about prices your billing account negotiated. A region Soldeck has no prices for shows no figure. See [Billing and cost](billing-and-cost.md#approximate-cost-before-you-create-something).
 - **The cost scan counts fixed charges only.** **Run cost scan** prices databases and warm minimum instances from the bundled list prices; what is charged by use gets no amount. See [Billing and cost](billing-and-cost.md).
 - **Soldeck shows estimates, not your bill.** Actual spend is in Google's billing report, linked from **Cost & Billing**.
-- **No budgets and no spending limits.** Soldeck shows existing budgets. It does not create them and stops nothing when one is passed.
+- **Budget alerts do not cap spending.** Soldeck can create, edit and delete monthly budget alerts with a set amount for a single project (up to 5 per project). Budgets covering multiple projects, the whole billing account, custom periods, last-period spend or extra filters stay read-only and are changed in Google Cloud. Alerts only email you; Google stops nothing when a budget is passed.
 
 ## Changes
 

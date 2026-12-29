@@ -217,3 +217,191 @@ describe('budgets name the viewed project as quota project', () => {
     expect(error).not.toHaveProperty('guidance.enableApi');
   });
 });
+
+describe('budget alerts: Billing Budgets API writes', () => {
+  beforeEach(() => resetQuotaProjectMemory());
+  afterEach(() => resetQuotaProjectMemory());
+
+  const alert = {
+    displayName: 'target-project monthly budget', amount: 1234.5, emailProjectOwners: true,
+    thresholds: [{ percent: 50, forecast: false }, { percent: 100, forecast: true }],
+  };
+  const stored = (extra: object = {}) => ({
+    name: `${account}/budgets/b1`, displayName: alert.displayName, etag: 'etag-2',
+    budgetFilter: { projects: ['projects/12345'], calendarPeriod: 'MONTH', creditTypesTreatment: 'INCLUDE_ALL_CREDITS' },
+    amount: { specifiedAmount: { currencyCode: 'EUR', units: '1234', nanos: 500000000 } },
+    thresholdRules: [{ thresholdPercent: 0.5, spendBasis: 'CURRENT_SPEND' }, { thresholdPercent: 1, spendBasis: 'FORECASTED_SPEND' }],
+    notificationsRule: { enableProjectLevelRecipients: true },
+    ...extra,
+  });
+  const bodyOf = (call: Parameters<typeof fetch>) => JSON.parse(String(call[1]?.body));
+
+  test('create posts a monthly budget for the project number, in the account currency, and reads it back', async () => {
+    const { billing, fetcher } = adapter(Response.json({ projectNumber: '12345' }), Response.json(stored()));
+    const budget = await billing.createBudget(target, account, alert, 'EUR');
+    const [url, init] = fetcher.mock.calls[1]!;
+    expect(url).toBe('https://billingbudgets.googleapis.com/v1/billingAccounts/AA-BB/budgets');
+    expect(init?.method).toBe('POST');
+    expect(quotaHeader(fetcher.mock.calls[1]!)).toBe('target-project');
+    expect(bodyOf(fetcher.mock.calls[1]!)).toEqual({
+      displayName: 'target-project monthly budget',
+      amount: { specifiedAmount: { currencyCode: 'EUR', units: '1234', nanos: 500000000 } },
+      thresholdRules: [{ thresholdPercent: 0.5, spendBasis: 'CURRENT_SPEND' }, { thresholdPercent: 1, spendBasis: 'FORECASTED_SPEND' }],
+      notificationsRule: { enableProjectLevelRecipients: true },
+      budgetFilter: { projects: ['projects/12345'], calendarPeriod: 'MONTH' },
+    });
+    expect(budget).toMatchObject({
+      name: `${account}/budgets/b1`, scope: 'project', etag: 'etag-2', emailProjectOwners: true, editable: true, deletable: true,
+      amount: { type: 'specified', money: { currency: 'EUR', amount: '1234.5' } },
+    });
+    // A write is sent once, never retried like a read.
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  test('an unknown currency is left out of the amount', async () => {
+    const { billing, fetcher } = adapter(Response.json({ projectNumber: '12345' }), Response.json(stored()));
+    await billing.createBudget(target, account, alert, null);
+    expect(bodyOf(fetcher.mock.calls[1]!).amount).toEqual({ specifiedAmount: { units: '1234', nanos: 500000000 } });
+  });
+
+  test('update patches only the fields Soldeck sets, with the etag, and delete removes the named budget', async () => {
+    const { billing, fetcher } = adapter(
+      Response.json({ projectNumber: '12345' }), Response.json(stored({ etag: 'etag-3' })),
+      Response.json({ projectNumber: '12345' }), Response.json({}),
+    );
+    expect(await billing.updateBudget(target, `${account}/budgets/b1`, alert, 'etag-2', 'EUR')).toMatchObject({ etag: 'etag-3' });
+    const patch = new URL(String(fetcher.mock.calls[1]![0]));
+    expect(fetcher.mock.calls[1]![1]?.method).toBe('PATCH');
+    expect(patch.pathname).toBe('/v1/billingAccounts/AA-BB/budgets/b1');
+    expect(patch.searchParams.get('updateMask')).toBe('displayName,amount.specifiedAmount,thresholdRules,notificationsRule.enableProjectLevelRecipients');
+    expect(bodyOf(fetcher.mock.calls[1]!)).toMatchObject({
+      etag: 'etag-2', amount: { specifiedAmount: { currencyCode: 'EUR', units: '1234', nanos: 500000000 } },
+    });
+    expect(bodyOf(fetcher.mock.calls[1]!)).not.toHaveProperty('budgetFilter');
+    expect(quotaHeader(fetcher.mock.calls[1]!)).toBe('target-project');
+    await billing.deleteBudget(target, `${account}/budgets/b1`);
+    expect(fetcher.mock.calls[3]![1]?.method).toBe('DELETE');
+    expect(String(fetcher.mock.calls[3]![0])).toBe('https://billingbudgets.googleapis.com/v1/billingAccounts/AA-BB/budgets/b1');
+  });
+
+  test('an update without a known etag sends none', async () => {
+    const { billing, fetcher } = adapter(Response.json({ projectNumber: '12345' }), Response.json(stored()));
+    await billing.updateBudget(target, `${account}/budgets/b1`, alert, null, 'EUR');
+    expect(bodyOf(fetcher.mock.calls[1]!)).not.toHaveProperty('etag');
+  });
+
+  test('a delete answered with an empty object or with no body at all succeeds; a page that is not JSON does not', async () => {
+    const { billing } = adapter(
+      Response.json({ projectNumber: '12345' }), Response.json({}),
+      Response.json({ projectNumber: '12345' }), new Response('', { status: 200 }),
+      Response.json({ projectNumber: '12345' }), new Response('<html>proxy</html>', { status: 200 }),
+    );
+    await expect(billing.deleteBudget(target, `${account}/budgets/b1`)).resolves.toBeUndefined();
+    await expect(billing.deleteBudget(target, `${account}/budgets/b1`)).resolves.toBeUndefined();
+    await expect(billing.deleteBudget(target, `${account}/budgets/b1`)).rejects.toMatchObject({ code: 'provider_error', status: 502 });
+  });
+
+  test('a malformed budget name is refused before anything is sent', async () => {
+    const { billing, fetcher } = adapter();
+    for (const name of ['billingAccounts/AA-BB/budgets/../x', 'projects/p/budgets/b1', `${account}/budgets/b1?updateMask=x`]) {
+      await expect(billing.updateBudget(target, name, alert, null, null)).rejects.toMatchObject({ code: 'not_found', message: 'Budget not found.' });
+      await expect(billing.deleteBudget(target, name)).rejects.toMatchObject({ code: 'not_found' });
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  test('Google refusals become plain errors: the role to ask for, a conflict, a missing budget, refused settings', async () => {
+    const { billing } = adapter(
+      Response.json({ projectNumber: '12345' }), Response.json({ error: { code: 403, status: 'PERMISSION_DENIED' } }, { status: 403 }),
+      Response.json({ projectNumber: '12345' }), Response.json({ error: { code: 409, status: 'ABORTED' } }, { status: 409 }),
+      Response.json({ projectNumber: '12345' }), Response.json({ error: { code: 412, status: 'FAILED_PRECONDITION' } }, { status: 412 }),
+      Response.json({ projectNumber: '12345' }), Response.json({ error: { code: 404, status: 'NOT_FOUND' } }, { status: 404 }),
+      Response.json({ projectNumber: '12345' }),
+      Response.json({ error: { code: 400, status: 'INVALID_ARGUMENT', message: 'Budget amount currency must match the billing account.' } }, { status: 400 }),
+    );
+    const denied = await billing.createBudget(target, account, alert, 'EUR').catch(caught => caught);
+    expect(denied).toMatchObject({ code: 'permission_denied', status: 403, guidance: { roles: ['roles/billing.costsManager'] } });
+    expect(denied.guidance.message).toContain('Billing Account Costs Manager');
+    const conflict = { code: 'conflict', status: 409, message: 'This budget changed in Google Cloud. Refresh and try again.' };
+    await expect(billing.updateBudget(target, `${account}/budgets/b1`, alert, 'old', 'EUR')).rejects.toMatchObject(conflict);
+    await expect(billing.updateBudget(target, `${account}/budgets/b1`, alert, 'old', 'EUR')).rejects.toMatchObject(conflict);
+    await expect(billing.deleteBudget(target, `${account}/budgets/b1`)).rejects.toMatchObject({ code: 'not_found', status: 404 });
+    await expect(billing.createBudget(target, account, alert, 'EUR')).rejects.toMatchObject({
+      code: 'invalid_request', status: 400,
+      guidance: { message: 'Google Cloud said: Budget amount currency must match the billing account.' },
+    });
+  });
+
+  test('reads still name the viewer role when refused', async () => {
+    const { billing } = adapter(Response.json({ projectNumber: '12345' }),
+      Response.json({ error: { code: 403, status: 'PERMISSION_DENIED' } }, { status: 403 }));
+    await expect(billing.listBudgets(target, account)).rejects.toMatchObject({ guidance: { roles: ['roles/billing.viewer'] } });
+  });
+
+  test('budgets that are not this project\'s alone, or not a monthly set amount, are not offered for editing', async () => {
+    const base = stored();
+    const { billing } = adapter(Response.json({ projectNumber: '12345' }), Response.json({ budgets: [
+      { ...base, name: `${account}/budgets/mine` },
+      { ...base, name: `${account}/budgets/by-id`, budgetFilter: { projects: ['projects/target-project'] } },
+      { ...base, name: `${account}/budgets/by-both`, budgetFilter: { projects: ['projects/12345', 'projects/target-project'] } },
+      { ...base, name: `${account}/budgets/two`, budgetFilter: { projects: ['projects/12345', 'projects/999'] } },
+      { ...base, name: `${account}/budgets/all`, budgetFilter: {} },
+      { ...base, name: `${account}/budgets/services`, budgetFilter: { projects: ['projects/12345'], services: ['services/x'] } },
+      { ...base, name: `${account}/budgets/quarter`, budgetFilter: { projects: ['projects/12345'], calendarPeriod: 'QUARTER' } },
+      { ...base, name: `${account}/budgets/last`, amount: { lastPeriodAmount: {} } },
+      { ...base, name: `${account}/budgets/credits`, budgetFilter: { projects: ['projects/12345'], creditTypes: ['PROMOTION'], creditTypesTreatment: 'INCLUDE_SPECIFIED_CREDITS' } },
+    ] }));
+    const rights = (await billing.listBudgets(target, account)).map(b => [b.name.split('/').pop(), b.editable, b.deletable]);
+    expect(rights).toEqual([
+      ['mine', true, true], ['by-id', true, true], ['by-both', true, true], ['two', false, false], ['all', false, false], ['services', false, false],
+      ['quarter', false, true], ['last', false, true], ['credits', false, true],
+    ]);
+  });
+
+  test('budget access asks the billing account for the three permissions and its currency', async () => {
+    const { billing, fetcher } = adapter(
+      Response.json({ permissions: ['billing.budgets.create', 'billing.budgets.delete'] }),
+      Response.json({ name: account, currencyCode: 'EUR' }),
+    );
+    expect(await billing.readBudgetAccess(target, account)).toEqual({ canCreate: true, canUpdate: false, canDelete: true, currency: 'EUR' });
+    const [url, init] = fetcher.mock.calls[0]!;
+    expect(url).toBe('https://cloudbilling.googleapis.com/v1/billingAccounts/AA-BB:testIamPermissions');
+    expect(JSON.parse(String(init?.body))).toEqual({ permissions: ['billing.budgets.create', 'billing.budgets.update', 'billing.budgets.delete'] });
+    expect(String(fetcher.mock.calls[1]![0])).toBe('https://cloudbilling.googleapis.com/v1/billingAccounts/AA-BB');
+  });
+
+  test('a refused currency read leaves the currency unknown; a refused permission check fails', async () => {
+    const tokens = { getAccessToken: vi.fn(async () => 'target-token') };
+    const fetcher = vi.fn<typeof fetch>(async input => String(input).endsWith(':testIamPermissions')
+      ? Response.json({ permissions: ['billing.budgets.update'] })
+      : Response.json({ error: { code: 403, status: 'PERMISSION_DENIED' } }, { status: 403 }));
+    expect(await new GcpBillingAdapter(tokens, fetcher).readBudgetAccess(target, account))
+      .toEqual({ canCreate: false, canUpdate: true, canDelete: false, currency: null });
+    const failing = vi.fn<typeof fetch>(async () => Response.json({ error: { code: 403, status: 'PERMISSION_DENIED' } }, { status: 403 }));
+    await expect(new GcpBillingAdapter(tokens, failing).readBudgetAccess(target, account)).rejects.toMatchObject({ code: 'permission_denied' });
+  });
+});
+
+describe('the fake keeps budgets in memory', () => {
+  const alert = { displayName: 'Mine', amount: 10, emailProjectOwners: false, thresholds: [{ percent: 100, forecast: false }] };
+
+  test('create, list, edit and delete go round, and the switches refuse like Google', async () => {
+    const fake = new FakeBillingAdapter();
+    const created = await fake.createBudget(target, account, alert, 'EUR');
+    expect(created).toMatchObject({ scope: 'project', editable: true, deletable: true, displayName: 'Mine' });
+    expect(await fake.listBudgets(target, account)).toEqual([created]);
+    expect(await fake.listBudgets({ projectId: 'other-project' }, account)).toEqual([]);
+    const edited = await fake.updateBudget(target, created.name, { ...alert, amount: 20 }, created.etag, 'EUR');
+    expect(edited.amount).toEqual({ type: 'specified', money: { currency: 'EUR', amount: '20' } });
+    await expect(fake.updateBudget(target, created.name, alert, created.etag, 'EUR')).rejects.toMatchObject({ code: 'conflict' });
+    fake.conflictOnNextUpdate = true;
+    await expect(fake.updateBudget(target, created.name, alert, edited.etag, 'EUR')).rejects.toMatchObject({ code: 'conflict' });
+    fake.denyBudgetWrites = true;
+    await expect(fake.deleteBudget(target, created.name)).rejects.toMatchObject({ code: 'permission_denied' });
+    expect(await fake.readBudgetAccess(target, account)).toMatchObject({ canCreate: false, canUpdate: false, canDelete: false });
+    fake.denyBudgetWrites = false;
+    await fake.deleteBudget(target, created.name);
+    expect(await fake.listBudgets(target, account)).toEqual([]);
+    await expect(fake.deleteBudget(target, created.name)).rejects.toMatchObject({ code: 'not_found' });
+  });
+});

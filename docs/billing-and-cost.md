@@ -7,7 +7,7 @@ This page helps you see about what a resource costs before you create it, scan a
 > - A change that adds more than $100 a month, or lets a database's storage grow with no limit, asks "Are you sure?" first. Change the amount in **Soldeck settings → Expensive changes**.
 > - **Run cost scan** on **Cost & Billing** prices what the project holds. It spots billable items; it does not forecast your invoice.
 > - Soldeck shows estimates. Your actual spend is in Google's billing report, linked from **Cost & Billing**.
-> - Soldeck reads billing data only. It sets no budgets or spending limits.
+> - You can create, edit and delete monthly budget alerts for this project from **Cost & Billing**. A budget alert emails you; it never caps or stops spending.
 
 ## Approximate cost before you create something
 
@@ -72,7 +72,7 @@ Tearing down an environment also runs a cost scan afterwards and reports anythin
 
 Soldeck shows estimates. Your actual spend is in Google's billing report.
 
-At the top of **Cost & Billing**, **Google billing report** and **Google budgets** open Google's own pages for the project's billing account in a new tab (Google's billing home while Soldeck does not know the account). When no budget applies to the project, the page adds: "No budget alert is set. Google can email you when spending passes an amount."
+At the top of **Cost & Billing**, **Google billing report** and **Google budgets** open Google's own pages for the project's billing account in a new tab (Google's billing home while Soldeck does not know the account). When no budget applies to the project, the page adds a note pointing to **New budget alert** under **Configured budgets** below.
 
 The **Billing account and budgets** section shows the project's billing link and the budgets that apply to it.
 
@@ -82,11 +82,16 @@ The **Billing account and budgets** section shows the project's billing link and
 
 ### Configured budgets
 
-**Configured budgets** lists the Cloud Billing budgets that apply to this project. If there are none, you see "No Cloud Billing budgets apply to this project." Soldeck shows budgets, and does not create or change them.
+**Configured budgets** lists the Cloud Billing budgets that apply to this project and lets you set, change and delete monthly budget alerts for it.
+
+- **Create a budget alert:** click **New budget alert**. Choose an optional name (the default is `<project> monthly budget`), a monthly amount in the billing account's currency, and 1 to 5 alert levels as whole percents from 1% to 500% on **Actual spend** or **Forecast spend** (default: 50%, 90% and 100% of actual spend). You can have up to 5 budget alerts for this project.
+- **Who gets the emails:** Google emails the billing account's administrators and users when spend reaches each level. Tick **Also email the project's owners** to notify the project's owners as well.
+- **Alerts do not cap spending:** a budget alert only sends emails. Google never stops resources or caps charges when a budget is passed, and figures in Google's billing can lag by a day or so.
+- **Edit or delete:** click **Edit** or **Delete** on a budget in the list. Soldeck edits only monthly budgets with a set amount that cover this project alone with no extra filters, and deletes budgets that cover this project alone. Budgets that cover multiple projects, the whole billing account, custom periods, last-period spend or extra filters keep their buttons disabled with a reason and are changed in Google Cloud through **Budgets Console**.
 
 Things to keep in mind:
 
-- Soldeck reads the billing link and the budgets again after 15 minutes. **Refresh billing** reads them at once, and is accepted once every 5 minutes.
+- Soldeck reads the billing link and the budgets again after 15 minutes, and reads them again straight after you create, edit or delete a budget alert. **Refresh billing** reads them at once, and is accepted once every 5 minutes.
 - A pill reading **May be out of date** marks data that could not be refreshed.
 
 ## Google's free trial
@@ -109,7 +114,7 @@ See [Google's free trial documentation](https://docs.cloud.google.com/free/docs/
 | **Estimated monthly cost** | A scan of the resources in the project, priced from Google's list prices bundled with Soldeck | Approximate. Fixed charges only, no usage. |
 | **Google billing report** (linked) | Google's own record of your charges | Google's own figures, hours behind |
 
-Neither view changes anything in Google Cloud. Soldeck reads billing data and never changes it.
+Neither view changes anything in Google Cloud. Only creating, editing or deleting a budget alert writes to Google's Cloud Billing Budgets API.
 
 ### Where the prices come from
 
@@ -124,10 +129,11 @@ The figures come from a price table inside Soldeck (`packages/core/src/gcp-price
 
 ## What your account needs
 
-| To see | APIs that must be on | Access your account needs |
+| To do | APIs that must be on | Access your account needs |
 |---|---|---|
-| The billing link | Cloud Billing | Browser on the project |
-| Budgets | Billing Budgets (in the project you look at), Cloud Resource Manager | Billing Account Viewer on the billing account, Browser on the project, and `serviceusage.services.use` on the project (Owner, Editor and Service Usage Consumer have it) |
+| See the billing link | Cloud Billing | Browser on the project |
+| See budgets | Billing Budgets (in the project you look at), Cloud Resource Manager | Billing Account Viewer on the billing account, Browser on the project, and `serviceusage.services.use` on the project (Owner, Editor and Service Usage Consumer have it) |
+| Create, edit or delete budget alerts | Billing Budgets (in the project you look at), Cloud Resource Manager | Billing Account Costs Manager (`roles/billing.costsManager`) on the billing account, Browser on the project, and `serviceusage.services.use` on the project |
 
 Budgets belong to the billing account, but Google counts every budgets request against a project of your choosing. Soldeck names the project you are looking at, so the Billing Budgets API must be on in that project. If it is off, the page says "The billingbudgets.googleapis.com API is turned off in `<project>`" and offers to turn it on. If your account may not use that project for this, the page says so and names the role to ask for. It never tells you to turn on an API in a project that is not yours.
 
@@ -139,6 +145,8 @@ The **Billing** capability on the **Access & setup** tab (see [Access](access.md
 |---|---|
 | "The billingbudgets.googleapis.com API is turned off in `<project>`" | Turn it on when offered, or in [APIs](apis.md). |
 | The page says your account may not use the project for budgets | Ask for the role it names. |
+| **New budget alert**, **Edit** or **Delete** is disabled saying your account needs Billing Account Costs Manager | Ask a billing account administrator for the Billing Account Costs Manager role (`roles/billing.costsManager`) on this project's billing account. |
+| "This budget changed in Google Cloud. Refresh and try again." | Someone changed the budget in Google Cloud since Soldeck read it. Click **Refresh billing** and try again. |
 | **May be out of date** | The data could not be refreshed. Try **Refresh billing** again (once every 5 minutes). |
 | A row shows **No estimate** | Soldeck has no list price for that machine type or region. |
 
@@ -148,7 +156,7 @@ More: [Google Cloud refused or was busy](fix-changes.md#google-cloud-refused-or-
 
 - The price shown before you create something is approximate: list prices of the date shown, for the fixed charges only.
 - The scan's estimate counts fixed charges only, from the list prices of the date shown. It does not include your usage.
-- Soldeck sets no budgets and no spending limits, and it stops nothing when a budget is passed.
+- Budget alerts only send emails. Soldeck sets no spending limits, and Google stops nothing when a budget is passed.
 - A new service starts with a minimum of 0 instances. A database has no such setting: Cloud SQL charges while the instance runs.
 
 See [Known limits](known-limits.md) for the full list.
