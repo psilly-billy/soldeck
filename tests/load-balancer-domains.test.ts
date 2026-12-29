@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { describe, expect, it, test } from 'vitest';
 import {
-  InvalidManagedResource, MAX_ENVIRONMENT_DOMAINS, parseServiceSpec, withKeptDomains,
+  DOMAINS_ONLY_WITH_INVOKERS, DOMAINS_ONLY_WITH_OWN_ADDRESS, withKeptOwnUrlEnv, InvalidManagedResource, MAX_ENVIRONMENT_DOMAINS, parseServiceSpec, withKeptDomains,
   type OpenTofuEnvironment, type PlannedResource,
 } from '../packages/core/src/managed-resources';
 import { certificateState, LoadBalancerError } from '../packages/core/src/load-balancer-domains';
+import { environmentRecordsFieldPaths } from '../packages/core/src/project-records';
 import { describePlanCosts, estimateCosts, estimateResourceCost, isUnpriced } from '../packages/core/src/cost-estimate';
 import { projectApiLocks, type ProjectApiUsage } from '../packages/core/src/apis';
 import { ALL_CHECKED_PERMISSIONS, LOAD_BALANCER_PERMISSION } from '../packages/core/src/gcp-permissions';
@@ -80,6 +81,46 @@ describe('the Service spec', () => {
     expect(() => withKeptDomains(parseServiceSpec(internal), internal, stored)).toThrow(/Authenticated or Public/);
     expect(withKeptDomains(parseServiceSpec(deploy), deploy, undefined)).not.toHaveProperty('domains');
   });
+
+  it('answers only on its domains when asked, with at least one domain and no services that may call it', () => {
+    const site = { ...reachable, name: 'w', domains: ['example.com'] };
+    expect(parseServiceSpec({ ...site, domainsOnly: true })).toMatchObject({ domainsOnly: true, ingress: 'public' });
+    // Stored only when true, so specs from before compare equal.
+    expect(parseServiceSpec({ ...site, domainsOnly: false })).not.toHaveProperty('domainsOnly');
+    expect(parseServiceSpec(site)).not.toHaveProperty('domainsOnly');
+    expect(() => parseServiceSpec({ ...site, domainsOnly: 'yes' })).toThrow('Set domainsOnly to true or false.');
+    expect(() => parseServiceSpec({ ...reachable, name: 'w', domainsOnly: true }))
+      .toThrow('A service that only answers on its domains needs at least one domain.');
+    expect(() => parseServiceSpec({ ...reachable, name: 'w', domains: [], domainsOnly: true })).toThrow(/needs at least one domain/);
+    expect(() => parseServiceSpec({ ...site, domainsOnly: true, invokers: ['worker'] })).toThrow(DOMAINS_ONLY_WITH_INVOKERS);
+    // A service told its own run.app address gives that address out, so it may not close it.
+    expect(() => parseServiceSpec({ ...site, domainsOnly: true, ownUrlEnv: ['WEBHOOK_URL'] })).toThrow(DOMAINS_ONLY_WITH_OWN_ADDRESS);
+    expect(() => withKeptOwnUrlEnv(parseServiceSpec({ ...site, domainsOnly: true }), {}, { ownUrlEnv: ['WEBHOOK_URL'] })).toThrow(DOMAINS_ONLY_WITH_OWN_ADDRESS);
+    expect(DOMAINS_ONLY_WITH_INVOKERS).toBe('A service that only answers on its domains cannot have services that may call it: '
+      + 'they call its run.app address, which would stop answering them. Remove the services that may call it, '
+      + 'or turn off answering only on its domains.');
+  });
+
+  it('keeps answering only on its domains with the kept domains, and takes it from a save that sends the domains', () => {
+    const stored = parseServiceSpec({ ...reachable, name: 'w', domains: ['example.com'], dnsZone: 'example-zone', domainsOnly: true });
+    const deploy = { ...reachable, name: 'w', maxInstances: 5 };
+    expect(withKeptDomains(parseServiceSpec(deploy), deploy, stored))
+      .toMatchObject({ maxInstances: 5, domains: ['example.com'], dnsZone: 'example-zone', domainsOnly: true });
+    // The service form sends the domains and the setting together: left out there means off.
+    const form = { ...deploy, domains: ['example.com'] };
+    expect(withKeptDomains(parseServiceSpec(form), form, stored)).not.toHaveProperty('domainsOnly');
+    const cleared = { ...deploy, domains: [] };
+    expect(withKeptDomains(parseServiceSpec(cleared), cleared, stored)).not.toHaveProperty('domainsOnly');
+    // A save that adds callers without sending the domains is refused, not silently accepted.
+    const callers = { ...deploy, invokers: ['worker'] };
+    expect(() => withKeptDomains(parseServiceSpec(callers), callers, stored)).toThrow(DOMAINS_ONLY_WITH_INVOKERS);
+    // Without stored domains there is nothing to keep it with.
+    expect(withKeptDomains(parseServiceSpec(deploy), deploy, { ...stored, domains: [] })).not.toHaveProperty('domainsOnly');
+  });
+
+  it('is copied into Soldeck\'s records with the other settings of a service', () => {
+    expect(environmentRecordsFieldPaths()).toContain('service.spec.domainsOnly');
+  });
 });
 
 describe('the cost estimate', () => {
@@ -123,6 +164,13 @@ describe('the runner', () => {
     expect(variables.services.api).not.toHaveProperty('domains');
     expect(variables.services.api).not.toHaveProperty('dns_zone');
     expect(buildOpenTofuVariables(environment, [web(['example.com'])]).services.web).not.toHaveProperty('dns_zone');
+  });
+
+  it('asks OpenTofu for a service that answers only on its domains, and leaves the setting out otherwise', () => {
+    const only: PlannedResource = { id: 'web', resourceType: 'service',
+      spec: parseServiceSpec({ ...reachable, name: 'shop-web', domains: ['example.com'], domainsOnly: true }) };
+    expect(buildOpenTofuVariables(environment, [only]).services.web).toMatchObject({ domains: ['example.com'], domains_only: true, ingress: 'public' });
+    expect(buildOpenTofuVariables(environment, [web(['example.com'])]).services.web).not.toHaveProperty('domains_only');
   });
 
   it('needs the Compute Engine API for a domain and the Cloud DNS API only for a zone', () => {
@@ -179,6 +227,22 @@ test('fake cloud: the preview names the domains a change gives a service and tak
   await tofu.applyEnvironment({ ...environment, changeId: 'change-2' }, added.planRef);
   const removed = await tofu.planEnvironment({ ...environment, changeId: 'change-3' }, [web()]);
   expect(removed.planOutput).toContain('Domains on the load balancer: example.com → not set');
+});
+
+test('fake cloud: the preview names answering only on its domains as the ingress it is, never as internal', async () => {
+  const tofu = new FakeOpenTofuExecutionAdapter();
+  const site = (domainsOnly: boolean): PlannedResource => ({ id: 'web', resourceType: 'service',
+    spec: parseServiceSpec({ ...reachable, name: 'shop-web', domains: ['example.com'], ...(domainsOnly ? { domainsOnly } : {}) }) });
+  const created = await tofu.planEnvironment(environment, [site(false)]);
+  await tofu.applyEnvironment(environment, created.planRef);
+  const on = await tofu.planEnvironment({ ...environment, changeId: 'change-2' }, [site(true)]);
+  expect(on.planOutput).toContain('  Ingress: all traffic (reachable from the internet) → only through its domains (the load balancer)');
+  expect(on.planOutput).not.toMatch(/internal only|other setting/);
+  await tofu.applyEnvironment({ ...environment, changeId: 'change-2' }, on.planRef);
+  const off = await tofu.planEnvironment({ ...environment, changeId: 'change-3' }, [site(false)]);
+  expect(off.planOutput).toContain('  Ingress: only through its domains (the load balancer) → all traffic (reachable from the internet)');
+  const fresh = await new FakeOpenTofuExecutionAdapter().planEnvironment(environment, [site(true)]);
+  expect(fresh.planOutput).toContain('Ingress: only through its domains (the load balancer)');
 });
 
 describe('permissions and APIs', () => {
@@ -318,6 +382,7 @@ test('a domain belongs to one service of a project, an environment serves at mos
     const resized = await service.upsertService(env.id, { ...reachable, name: 'site', maxInstances: 5 });
     await settled(resized.change.id);
     expect((await named(env.id, 'site')).spec).toMatchObject({ maxInstances: 5, domains: ['example.com', 'www.example.com'], dnsZone: 'example-zone' });
+    expect((await named(env.id, 'site')).spec).not.toHaveProperty('domainsOnly');
 
     // The environment's load balancer serves at most 15 domains.
     const many = (prefix: string) => Array.from({ length: 5 }, (_, index) => `${prefix}${index}.example.org`);
@@ -341,6 +406,24 @@ test('a domain belongs to one service of a project, an environment serves at mos
       consoleUrl: `https://console.cloud.google.com/net-services/loadbalancing/list/loadBalancers?project=${projectId}`,
     });
     expect(shown.domains.map(item => item.domain)).toEqual(['example.com', 'www.example.com']);
+    expect(shown.domainsOnly).toBe(false);
+
+    // Answering only on its domains: the form sends it with the domains, a deploy keeps it, and
+    // callers cannot be added past it.
+    const domains = ['example.com', 'www.example.com'];
+    const only = await service.upsertService(env.id, { ...reachable, name: 'site', maxInstances: 5, domains, dnsZone: 'example-zone', domainsOnly: true });
+    await settled(only.change.id);
+    expect((await named(env.id, 'site')).spec).toMatchObject({ domains, domainsOnly: true });
+    expect(await serviceLoadBalancer(pool, actor, fake, siteId, () => 0)).toMatchObject({ domainsOnly: true });
+    const kept = await service.upsertService(env.id, { ...reachable, name: 'site', maxInstances: 4 });
+    await settled(kept.change.id);
+    expect((await named(env.id, 'site')).spec).toMatchObject({ maxInstances: 4, domains, domainsOnly: true });
+    await expect(service.upsertService(env.id, { ...reachable, name: 'site', maxInstances: 4, invokers: ['plain'] }))
+      .rejects.toThrow(DOMAINS_ONLY_WITH_INVOKERS);
+    const off = await service.upsertService(env.id, { ...reachable, name: 'site', maxInstances: 4, domains, dnsZone: 'example-zone' });
+    await settled(off.change.id);
+    expect((await named(env.id, 'site')).spec).not.toHaveProperty('domainsOnly');
+    expect(await serviceLoadBalancer(pool, actor, fake, siteId, () => 0)).toMatchObject({ domainsOnly: false });
 
     // A domain saved and not applied yet is named as waiting, and Google is not asked about it.
     await pool.query(`UPDATE managed_resources SET spec = jsonb_set(spec, '{domains}', '["example.com","new.example.com","www.example.com"]') WHERE id = $1`, [siteId]);
@@ -351,7 +434,7 @@ test('a domain belongs to one service of a project, an environment serves at mos
     // A service without a domain reads nothing from Google.
     const silent = { read: async () => { throw new Error('Google must not be asked'); } };
     expect(await serviceLoadBalancer(pool, actor, silent, (await named(env.id, 'plain')).id, () => 0))
-      .toMatchObject({ address: null, domains: [], waitingForChange: [], dnsZone: null });
+      .toMatchObject({ address: null, domains: [], waitingForChange: [], dnsZone: null, domainsOnly: false });
 
     // An id that names nothing, one that is no id, another organization's service and an adopted one all end alike.
     const missing = { code: 'not_found', status: 404, message: 'Service not found.' };
@@ -368,7 +451,7 @@ test('a domain belongs to one service of a project, an environment serves at mos
 
 test('the route answers only for a service Soldeck created, with no-store answers', async () => {
   const known = randomUUID();
-  const answer = { address: '192.0.2.1', domains: [], waitingForChange: [], dnsZone: null, consoleUrl: 'https://console.cloud.google.com/', observedAt: new Date(0).toISOString() };
+  const answer = { address: '192.0.2.1', domains: [], waitingForChange: [], dnsZone: null, domainsOnly: false, consoleUrl: 'https://console.cloud.google.com/', observedAt: new Date(0).toISOString() };
   const handlers = createLoadBalancerHandlers(async (actor, id) => {
     expect(actor).toMatchObject({ organizationId: DEFAULT_ORGANIZATION_ID });
     if (id !== known) throw new LoadBalancerError('not_found', 'Service not found.');

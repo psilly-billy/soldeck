@@ -1166,3 +1166,62 @@ describe('the Service URL with "Also hide project IDs" on', () => {
     expect(copy.textContent).toBe('https://checkout-api-.europe-west1.run.app');
   });
 });
+
+describe('Service URL when domainsOnly is on', () => {
+  test('prefers the first domain for the open link, notes that run.app does not answer from the internet, and reports no ingress drift', async () => {
+    const runAppUrl = 'https://checkout-api-xyz.europe-west1.run.app';
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/access')) return accessAnswer('demo-project', ALL_CHECKED_PERMISSIONS);
+      if (url.includes('/traffic-controls')) return Response.json({
+        control: { autoPromotePaused: false, externalWritesEnabled: false }, activeOperations: [], recentOperations: [],
+      });
+      if (url.includes('/deployments')) return Response.json({ deployments: [], sources: [] });
+      return Response.json({
+        resourceId: 'svc-1', resourceType: 'service', ownership: 'managed', nativeName: 'checkout-api',
+        region: 'europe-west1', liveStatus: 'ready', observedAt: '2026-12-28T10:00:00.000Z',
+        serviceUrl: runAppUrl, logs: [], revisionsOrExecutions: [],
+        serviceOverview: {
+          uri: runAppUrl,
+          ingress: 'INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER',
+          authentication: { state: 'anonymous_allowed', allUsersInvoker: true, detail: 'Public.' },
+          conditions: [], desiredTraffic: [], effectiveTraffic: [],
+        },
+      });
+    }));
+    const spec = {
+      name: 'checkout-api', port: 8080, cpuPreset: '1', memoryPreset: '512Mi',
+      minInstances: 0, maxInstances: 3, ingress: 'public', allowUnauthenticated: true,
+      domains: ['app.example.com', 'www.example.com'], domainsOnly: true,
+    };
+    render(
+      <ServiceDetail
+        origin="managed"
+        resourceId="svc-1"
+        serviceName="checkout-api"
+        region="europe-west1"
+        lastKnownStatus="healthy"
+        consoleUrl="https://console.cloud.google.com"
+        provisioned
+        disconnected={false}
+        observeBaseUrl="/api/observe"
+        target={{ id: 'target', projectId: 'demo-project', displayName: 'Demo' }}
+        environment={{ id: 'env-1', name: 'default', protectionTier: 'standard' }}
+        managedSpec={spec}
+        appliedSpec={spec}
+      />,
+    );
+    const link = await waitFor(() => {
+      const found = document.querySelector<HTMLAnchorElement>('a[href="https://app.example.com"]');
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    expect(link.textContent).toBe('https://app.example.com');
+    const note = screen.getByTestId('service-run-app-note');
+    expect(note.textContent).toContain(runAppUrl);
+    expect(note.textContent).toContain('It does not answer from the internet because this service answers only on its domains.');
+    expect(screen.queryByText("Settings in Google Cloud differ from Soldeck's")).toBeNull();
+    expect(screen.getByTestId('configured-exposure').textContent)
+      .toContain('Answers only on its domains; its run.app address does not answer from the internet.');
+  });
+});

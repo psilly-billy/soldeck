@@ -41,7 +41,7 @@ import { postgresLabel, specList, specNumber, storageClassLabel } from './resour
 import { resolveBoundWorkloads } from './bound-workloads-model';
 import { useWorkspace, type ResourceFormState } from './workspace-context';
 import {
-  initialValues, parseJobOrBucket, type FormValues, wholeNumber, validate, buildSpec, pick, CREATE_DESCRIPTION,
+  initialValues, parseJobOrBucket, type FormValues, formDomains, wholeNumber, validate, buildSpec, pick, CREATE_DESCRIPTION,
   NAME_PATTERN_ATTRIBUTE, PLACEHOLDER, CRON_PATTERN_ATTRIBUTE, POSTGRES_VERSIONS, TIER_DETAIL, BINDING_HINT,
 } from './resource-form-model';
 import {
@@ -456,9 +456,23 @@ export function ResourceForm({ state, submitting, setSubmitting, intro, onClose 
                   </>
                 )}
                 <ServiceDomainFields
-                  domains={values.domains} dnsZone={values.dnsZone} internal={values.exposure === 'internal'}
-                  hadDomains={hadDomains} deniedReason={domainsGate(gate)} disabled={submitting}
-                  onDomains={value => set('domains', value)} onDnsZone={value => set('dnsZone', value)}
+                  domains={values.domains}
+                  domainsOnly={values.domainsOnly}
+                  dnsZone={values.dnsZone}
+                  internal={values.exposure === 'internal'}
+                  hadDomains={hadDomains}
+                  hasInvokers={values.invokers.length > 0}
+                  hasOwnAddress={values.ownUrlEnv.length > 0}
+                  deniedReason={domainsGate(gate)}
+                  disabled={submitting}
+                  onDomains={value => setValues(current => ({
+                    ...current,
+                    domains: value,
+                    // Clearing the last domain unticks "Only answer on these domains".
+                    domainsOnly: formDomains(value).length > 0 ? current.domainsOnly : false,
+                  }))}
+                  onDomainsOnly={checked => set('domainsOnly', checked)}
+                  onDnsZone={value => set('dnsZone', value)}
                 />
               </>
             )}

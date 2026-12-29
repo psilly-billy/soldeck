@@ -9,7 +9,7 @@ import { isUuid } from '../../core/src/applications';
 import {
   LoadBalancerError, loadBalancerConsoleUrl, type LoadBalancerPort, type ServiceLoadBalancerResponse,
 } from '../../core/src/load-balancer-domains';
-import { serviceLoadBalancerDomains } from '../../core/src/managed-resources';
+import { serviceDomainsOnly, serviceLoadBalancerDomains } from '../../core/src/managed-resources';
 import { refuseHidden } from './project-reach';
 
 interface ServiceRow {
@@ -46,6 +46,7 @@ export async function serviceLoadBalancer(
   const answer = {
     waitingForChange: saved.filter(domain => !applied.includes(domain)),
     dnsZone: typeof zone === 'string' && zone ? zone : null,
+    domainsOnly: applied.length > 0 && serviceDomainsOnly(row.appliedSpec),
     consoleUrl: loadBalancerConsoleUrl(row.projectId),
   };
   // Nothing applied, or a project Soldeck is disconnected from: Google is not asked.

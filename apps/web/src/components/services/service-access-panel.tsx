@@ -23,6 +23,7 @@ export function ServiceAccessPanel({ origin, isAdopted, managedSpec, appliedSpec
   const ingress = formatIngressLabel(overview?.ingress);
   // Soldeck's own setting; an adopted Service keeps its access configuration in GCP.
   const configuredExposure = origin === 'managed' && !isAdopted ? exposureFromSpec(managedSpec) : null;
+  const domainsOnly = configuredExposure !== null && managedSpec?.domainsOnly === true;
   // Services of the same environment allowed to call this one (Soldeck setting).
   // A caller may call the service once its grant is applied; one only in the saved settings is pending.
   const chosenCallers = configuredExposure ? serviceInvokers(managedSpec) : [];
@@ -44,7 +45,9 @@ export function ServiceAccessPanel({ origin, isAdopted, managedSpec, appliedSpec
             <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Who can reach it (Soldeck setting)</p>
             <p className="mt-1 text-sm font-medium text-foreground">{EXPOSURE_OPTION_LABEL[configuredExposure]}</p>
             <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-              {EXPOSURE_REACH[configuredExposure][0].toUpperCase() + EXPOSURE_REACH[configuredExposure].slice(1)}. Change it in Settings.
+              {EXPOSURE_REACH[configuredExposure][0].toUpperCase() + EXPOSURE_REACH[configuredExposure].slice(1)}.
+              {domainsOnly ? ' Answers only on its domains; its run.app address does not answer from the internet.' : ''}{' '}
+              Change it in Settings.
             </p>
           </div>
         )}
@@ -87,6 +90,7 @@ export function ServiceAccessPanel({ origin, isAdopted, managedSpec, appliedSpec
             <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
               Soldeck sets {ownUrlEnv.length === 1 ? 'this variable' : 'these variables'} to the service&apos;s run.app address,{' '}
               <span className="font-mono">https://{serviceName}-&lt;project number&gt;.&lt;region&gt;.run.app</span>. A custom domain is not used.
+              {domainsOnly ? ' Because this service answers only on its domains, that run.app address does not answer from the internet.' : ''}
             </p>
           </div>
         )}

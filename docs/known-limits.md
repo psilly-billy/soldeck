@@ -151,7 +151,7 @@ See [Launch a blueprint](blueprints.md).
 
 - **One global HTTPS load balancer per environment, and nothing else to set on it.** No CDN, no Cloud Armor rules, no path rules (a domain goes to one service), no wildcard domains, no certificates of your own, no IPv6 address, and no regional or internal load balancer.
 - **Up to 5 domains per service and 15 per environment.** Google allows 15 certificates on one HTTPS proxy, and Soldeck uses one certificate per domain.
-- **The `run.app` address stays reachable.** Soldeck does not restrict a service to load balancer traffic.
+- **Closing the `run.app` address cannot be combined with Services that may call it.** By default the `run.app` address stays reachable alongside your domains. Ticking **Only answer on these domains** closes it to requests from the internet, so callers configured under **Services that may call it** (which call the `run.app` address) cannot be used with it. You also need at least one domain to turn it on.
 - **DNS only in Cloud DNS, and only address records.** Soldeck creates the **A** record of a domain when you name a Cloud DNS zone of the same project. It does not create zones, does not check that the zone holds the domain before the change runs, and does not touch DNS hosted elsewhere.
 - **The address changes if the last domain goes.** Removing every domain of an environment deletes its load balancer and releases the address.
 - **Not for adopted or existing services**, and an AI agent cannot propose a domain.

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { candidateHealthTag, parseCandidateHealthPath, type CandidateHealthTarget } from '../packages/core/src/candidate-health';
-import { GcpCandidateHealthAdapter } from '../packages/gcp/src/gcp-candidate-health';
+import { GcpCandidateHealthAdapter, NOT_FROM_THE_INTERNET } from '../packages/gcp/src/gcp-candidate-health';
 import type { GcpFetch } from '../packages/gcp/src/gcp-token-provider';
 import { userCredentials } from '../packages/gcp/src/gcp-user-credentials';
 
@@ -22,7 +22,7 @@ const target: CandidateHealthTarget = {
 const audience = 'https://hello-abcd-ew.a.run.app';
 const endpoint = 'https://' + target.tag + '---hello-abcd-ew.a.run.app';
 
-function fake(options: { httpStatus?: number; tagUri?: string; revision?: string; changeDuringCheck?: boolean } = {}) {
+function fake(options: { httpStatus?: number; tagUri?: string; revision?: string; changeDuringCheck?: boolean; ingress?: string } = {}) {
   let reads = 0;
   const fetchImpl = vi.fn<GcpFetch>(async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -34,6 +34,7 @@ function fake(options: { httpStatus?: number; tagUri?: string; revision?: string
       return Response.json({
         name: 'projects/123456789012/locations/europe-west1/services/hello', etag: options.changeDuringCheck ? 'etag-' + reads : 'etag',
         uri: audience, traffic: [allocation], trafficStatuses: [{ ...allocation, uri: options.tagUri ?? endpoint }],
+        ...(options.ingress ? { ingress: options.ingress } : {}),
       });
     }
     expect(url).toBe(endpoint + '/ready');
@@ -76,4 +77,18 @@ it.each([
   await expect(adapter.check(target, '/ready')).resolves.toMatchObject({ status });
   expect(fetchImpl.mock.calls.filter(([url]) => String(url).startsWith(endpoint))).toHaveLength(1);
   expect(fetchImpl.mock.calls.some(([url]) => String(url).includes('unrelated.example'))).toBe(false);
+});
+
+it.each(['INGRESS_TRAFFIC_INTERNAL_ONLY', 'INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER'])(
+  'does not call the run.app address of a service that refuses requests from the internet (%s)', async ingress => {
+    const { adapter, fetchImpl } = fake({ ingress });
+    await expect(adapter.check(target, '/ready')).resolves.toMatchObject({ status: 'unavailable', detail: NOT_FROM_THE_INTERNET });
+    expect(userCredentials.getIdToken).not.toHaveBeenCalled();
+    expect(fetchImpl.mock.calls.some(([url]) => String(url).startsWith(endpoint))).toBe(false);
+  },
+);
+
+it('tests a service that accepts all traffic as before', async () => {
+  const { adapter } = fake({ ingress: 'INGRESS_TRAFFIC_ALL' });
+  await expect(adapter.check(target, '/ready')).resolves.toMatchObject({ status: 'healthy' });
 });

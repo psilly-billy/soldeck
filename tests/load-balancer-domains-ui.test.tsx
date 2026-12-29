@@ -35,11 +35,15 @@ function access(granted?: string[]) {
     String(input).includes('/access') ? Response.json(accessAnswer({ granted, projectId: 'p' })) : Response.json({})));
 }
 
-function renderForm(spec: Record<string, unknown>) {
+function renderForm(spec: Record<string, unknown>, otherServices: string[] = []) {
   const site = {
     id: 'svc-site', organizationId: 'org-1', environmentId: 'env-1', resourceType: 'service', name: 'site', computeDriver: 'cloud_run',
     consoleUrl: null, status: 'healthy', spec: specOf('site', spec), createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z',
   } as unknown as WorkspaceResource['managed'] & object;
+  const peers = otherServices.map((name, index) => ({
+    id: `svc-peer-${index}`, organizationId: 'org-1', environmentId: 'env-1', resourceType: 'service', name, computeDriver: 'cloud_run',
+    consoleUrl: null, status: 'healthy', spec: specOf(name), createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z',
+  })) as unknown as WorkspaceValue['managed'];
   const resource: WorkspaceResource = {
     key: 'managed:svc-site', id: 'svc-site', origin: 'managed', kind: 'service', name: 'site', region: 'us-central1',
     status: 'healthy', statusLabel: 'Live', tone: 'success', provisioned: true, busy: false, lastError: null, consoleUrl: null,
@@ -49,7 +53,7 @@ function renderForm(spec: Record<string, unknown>) {
   workspaceState.current = {
     target: { id: 'target-1', organizationId: 'org-1', projectId: 'p', displayName: 'P', defaultRegion: 'us-central1', status: 'healthy', diagnostics: [] },
     environment: { id: 'env-1', organizationId: 'org-1', applicationId: 'app-1', cloudTargetId: 'target-1', name: 'dev', protectionTier: 'standard' },
-    protectedEnvironment: false, managed: [site], external: [], locked: false, lockReason: null, saveResource, closeForm: vi.fn(),
+    protectedEnvironment: false, managed: [site, ...peers], external: [], locked: false, lockReason: null, saveResource, closeForm: vi.fn(),
     liveDatabaseStates: {}, form: { kind: 'service', resource },
   } as unknown as WorkspaceValue;
   render(<ProjectAccessProvider cloudTargetId="target-1" project="P"><ResourceFormSheet /></ProjectAccessProvider>);
@@ -79,15 +83,17 @@ describe('the form model', () => {
   });
 
   test('always sends the domains, so clearing the field removes them, and the zone only with a domain', () => {
-    const values = initialValues(undefined, specOf('site', { domains: ['example.com', 'www.example.com'], dnsZone: 'example-zone' }));
-    expect(values).toMatchObject({ domains: 'example.com\nwww.example.com', dnsZone: 'example-zone' });
-    expect(buildSpec('service', values)).toMatchObject({ domains: ['example.com', 'www.example.com'], dnsZone: 'example-zone' });
+    const values = initialValues(undefined, specOf('site', { domains: ['example.com', 'www.example.com'], domainsOnly: true, dnsZone: 'example-zone' }));
+    expect(values).toMatchObject({ domains: 'example.com\nwww.example.com', domainsOnly: true, dnsZone: 'example-zone' });
+    expect(buildSpec('service', values)).toMatchObject({ domains: ['example.com', 'www.example.com'], domainsOnly: true, dnsZone: 'example-zone' });
     const cleared = buildSpec('service', { ...values, domains: '' });
     expect(cleared.domains).toEqual([]);
+    expect(cleared.domainsOnly).toBe(false);
     expect(cleared).not.toHaveProperty('dnsZone');
     // An Internal service can have none: the load balancer could not reach it.
     const internal = buildSpec('service', { ...values, exposure: 'internal' });
     expect(internal.domains).toEqual([]);
+    expect(internal.domainsOnly).toBe(false);
     expect(internal).not.toHaveProperty('dnsZone');
   });
 
@@ -96,6 +102,12 @@ describe('the form model', () => {
     expect(validate('service', { ...values, domains: 'example.com' })).toBeNull();
     expect(validate('service', { ...values, domains: 'https://example.com' })).toContain('"https://example.com" is not a domain name Soldeck can use.');
     expect(validate('service', { ...values, domains: 'a.com b.com c.com d.com e.com f.com' })).toBe('List up to 5 domains for this service.');
+    expect(validate('service', { ...values, domains: '', domainsOnly: true })).toBe('Add at least one domain to make this service answer only on its domains.');
+    expect(validate('service', { ...values, domains: 'example.com', domainsOnly: true, invokers: ['api'] }))
+      .toBe('A service that other services may call cannot answer only on its domains, because callers use its run.app address.');
+    // A Blueprint's service that is told its own run.app address gives it out, so it may not close it.
+    expect(validate('service', { ...values, domains: 'example.com', domainsOnly: true, ownUrlEnv: ['WEBHOOK_URL'] })).toMatch(/its own run\.app address/);
+    expect(validate('service', { ...values, domains: 'example.com', domainsOnly: true })).toBeNull();
     expect(validate('service', { ...values, domains: 'example.com', dnsZone: 'example.com' })).toContain('Enter the name of a Cloud DNS zone in this project');
     expect(validate('service', { ...values, domains: 'example.com', dnsZone: 'example-com' })).toBeNull();
   });
@@ -149,7 +161,59 @@ describe('Settings: the domains of a service', () => {
     fireEvent.change(field, { target: { value: '' } });
     submit();
     await waitFor(() => expect(saveResource).toHaveBeenCalledTimes(1));
-    expect(saveResource.mock.calls[0][1]).toMatchObject({ domains: [] });
+    expect(saveResource.mock.calls[0][1]).toMatchObject({ domains: [], domainsOnly: false });
+  });
+
+  test('Only answer on these domains stays disabled with no domain, sends true when ticked, and unticks when domains are cleared', async () => {
+    const saveResource = renderForm({});
+    const field = await screen.findByTestId('service-domains') as HTMLTextAreaElement;
+    await waitFor(() => expect(field.disabled).toBe(false));
+    const checkbox = screen.getByTestId('service-domains-only') as HTMLInputElement;
+    expect(checkbox.disabled).toBe(true);
+    expect(checkbox.checked).toBe(false);
+    expect(screen.getByTestId('domains-only-reason').textContent).toBe('Enter at least one domain above to turn this on.');
+
+    fireEvent.change(field, { target: { value: 'example.com' } });
+    expect(checkbox.disabled).toBe(false);
+    expect(screen.queryByTestId('domains-only-reason')).toBeNull();
+
+    fireEvent.click(checkbox);
+    expect(checkbox.checked).toBe(true);
+    submit();
+    await waitFor(() => expect(saveResource).toHaveBeenCalledTimes(1));
+    expect(saveResource.mock.calls[0][1]).toMatchObject({ domains: ['example.com'], domainsOnly: true });
+
+    fireEvent.change(field, { target: { value: '   ' } });
+    expect(checkbox.checked).toBe(false);
+    expect(checkbox.disabled).toBe(true);
+    submit();
+    await waitFor(() => expect(saveResource).toHaveBeenCalledTimes(2));
+    expect(saveResource.mock.calls[1][1]).toMatchObject({ domains: [], domainsOnly: false });
+  });
+
+  test('Only answer on these domains is disabled when Services that may call it has a caller chosen', async () => {
+    renderForm({ domains: ['example.com'] }, ['api']);
+    const field = await screen.findByTestId('service-domains') as HTMLTextAreaElement;
+    await waitFor(() => expect(field.disabled).toBe(false));
+    const checkbox = screen.getByTestId('service-domains-only') as HTMLInputElement;
+    expect(checkbox.disabled).toBe(false);
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /api/ }));
+    expect(checkbox.disabled).toBe(true);
+    expect(screen.getByTestId('domains-only-reason').textContent)
+      .toBe('A service that other services may call cannot use this, because those callers use its run.app address.');
+  });
+
+  test('editing a service with domainsOnly on shows it ticked and keeps it on save', async () => {
+    const saveResource = renderForm({ domains: ['example.com'], domainsOnly: true });
+    const field = await screen.findByTestId('service-domains') as HTMLTextAreaElement;
+    await waitFor(() => expect(field.disabled).toBe(false));
+    const checkbox = screen.getByTestId('service-domains-only') as HTMLInputElement;
+    expect(checkbox.checked).toBe(true);
+    expect(checkbox.disabled).toBe(false);
+    submit();
+    await waitFor(() => expect(saveResource).toHaveBeenCalledTimes(1));
+    expect(saveResource.mock.calls[0][1]).toMatchObject({ domains: ['example.com'], domainsOnly: true });
   });
 });
 
@@ -199,6 +263,18 @@ describe('the service page panel', () => {
     stub(() => Response.json(answer({ address: null, domains: [] })));
     render(<LoadBalancerDomainsPanel resourceId="svc-2" disconnected={false} />);
     expect((await screen.findByTestId('load-balancer-none')).textContent).toBe('This service has no domain.');
+  });
+
+  test('shows the domains-only line when domainsOnly is on, and omits it when off', async () => {
+    stub(() => Response.json(answer({ domainsOnly: true })));
+    render(<LoadBalancerDomainsPanel resourceId="svc-1" disconnected={false} />);
+    expect((await screen.findByTestId('load-balancer-domains-only')).textContent)
+      .toBe('This service answers only on these domains. Its run.app address does not answer from the internet.');
+    cleanup();
+    stub(() => Response.json(answer({ domainsOnly: false })));
+    render(<LoadBalancerDomainsPanel resourceId="svc-1" disconnected={false} />);
+    await screen.findByTestId('load-balancer-address');
+    expect(screen.queryByTestId('load-balancer-domains-only')).toBeNull();
   });
 
   test('is left out for a service Soldeck did not create, and shows Google\'s refusal in its own words', async () => {

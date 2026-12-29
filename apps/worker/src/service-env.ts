@@ -16,6 +16,7 @@ import {
   serviceInvokers, serviceOwnUrlEnv, serviceUrlEnvVarName, type PlannedResource, type ServiceSpec, type WorkloadEnvVar,
 } from '../../../packages/core/src/managed-resources';
 import { secretVariableName } from '../../../packages/core/src/managed-extras';
+import { settingValue } from '../../../packages/core/src/setting-change-words';
 import type { TofuPlanView } from '@soldeck/gcp/structural-apply-recovery';
 import { googleFetch, isTransientAnswer, transientReadReason, type TransientReadOptions } from '@soldeck/gcp/transient-read';
 import { explainGoogleRefusal } from '@soldeck/gcp/gcp-denied';
@@ -213,7 +214,11 @@ const sameSecretReference = (a: LiveEnvVar, b: LiveEnvVar) =>
   a.secret !== undefined && b.secret !== undefined && lastSegment(a.secret) === lastSegment(b.secret);
 
 /** Settings shown in Soldeck, read from the plan JSON of a service, with their Soldeck value. */
-const SHOWN_SETTINGS: { label: string; path: string; live: (service: Block) => unknown; saved: (spec: ServiceSpec) => unknown }[] = [
+const SHOWN_SETTINGS: {
+  label: string; path: string; live: (service: Block) => unknown; saved: (spec: ServiceSpec) => unknown;
+  /** How a value reads, when Cloud Run's own value is not plain words. */
+  words?: (value: unknown) => string;
+}[] = [
   { label: 'minimum instances', path: 'template.scaling.min_instance_count', live: s => first(first(s.template)?.scaling)?.min_instance_count ?? 0, saved: spec => spec.minInstances },
   { label: 'maximum instances', path: 'template.scaling.max_instance_count', live: s => first(first(s.template)?.scaling)?.max_instance_count, saved: spec => spec.maxInstances },
   { label: 'maximum concurrency', path: 'template.max_instance_request_concurrency', live: s => first(s.template)?.max_instance_request_concurrency, saved: spec => spec.maxConcurrency },
@@ -224,9 +229,18 @@ const SHOWN_SETTINGS: { label: string; path: string; live: (service: Block) => u
   { label: 'memory', path: 'template.containers.resources.limits.memory', live: s => (first(first(first(s.template)?.containers)?.resources)?.limits as Block | undefined)?.memory,
     saved: spec => spec.memoryPreset },
   { label: 'port', path: 'template.containers.ports.container_port', live: s => first(first(first(s.template)?.containers)?.ports)?.container_port, saved: spec => spec.port },
-  { label: 'ingress', path: 'ingress', live: s => s.ingress,
-    saved: spec => spec.ingress === 'public' ? 'INGRESS_TRAFFIC_ALL' : 'INGRESS_TRAFFIC_INTERNAL_ONLY' },
+  { label: 'ingress', path: 'ingress', live: s => s.ingress, saved: cloudRunIngress, words: value => settingValue('ingress', value) },
 ];
+
+/**
+ * The Cloud Run ingress the module sets for a Service spec (infra/opentofu/serverless-core/main.tf):
+ * a service that answers only on its domains takes internal and load balancer traffic, which is
+ * Soldeck's own setting and not a change made outside Soldeck.
+ */
+export function cloudRunIngress(spec: Pick<ServiceSpec, 'ingress' | 'domainsOnly' | 'domains'>): string {
+  if (spec.ingress !== 'public') return 'INGRESS_TRAFFIC_INTERNAL_ONLY';
+  return spec.domainsOnly === true && (spec.domains?.length ?? 0) > 0 ? 'INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER' : 'INGRESS_TRAFFIC_ALL';
+}
 
 /** A value on one line: a line break in a value set outside Soldeck must never start a line of its own. */
 const shown = (value: unknown) => value === undefined || value === null ? 'not set' : String(value).replace(/\s*[\r\n]+\s*/g, ' ');
@@ -405,8 +419,9 @@ export function describeServiceChanges(
         const planned = setting.live(after);
         if (live === undefined || planned === undefined) continue;
         if (String(live) === String(expected) || String(live) === String(planned)) continue;
-        outside(`${label}: ${setting.label} is ${shown(live)} in Google Cloud, changed outside Soldeck. ` +
-          `This change sets it to ${shown(planned)}.`, setting.path);
+        const words = setting.words ?? shown;
+        outside(`${label}: ${setting.label} is ${words(live)} in Google Cloud, changed outside Soldeck. ` +
+          `This change sets it to ${words(planned)}.`, setting.path);
       }
     }
 

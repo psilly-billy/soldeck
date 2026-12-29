@@ -181,11 +181,13 @@ resource "google_service_account" "runtime" {
   }
 }
 
+# A service that answers only on its domains takes internal traffic and the load balancer's, so its
+# run.app address refuses requests from the internet while its domains keep working.
 resource "google_cloud_run_v2_service" "services" {
   for_each            = var.services
   name                = each.value.name
   location            = var.region
-  ingress             = each.value.ingress == "public" ? "INGRESS_TRAFFIC_ALL" : "INGRESS_TRAFFIC_INTERNAL_ONLY"
+  ingress             = each.value.ingress != "public" ? "INGRESS_TRAFFIC_INTERNAL_ONLY" : each.value.domains_only ? "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" : "INGRESS_TRAFFIC_ALL"
   deletion_protection = false
   labels              = local.labels
 

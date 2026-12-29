@@ -120,6 +120,8 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
           // Left out when none, so a Service without a domain plans exactly as before.
           ...(spec.domains?.length ? { domains: [...spec.domains] } : {}),
           ...(spec.domains?.length && spec.dnsZone ? { dns_zone: spec.dnsZone } : {}),
+          // Only the load balancer reaches it. Left out when off, so every other Service plans exactly as before.
+          ...(spec.domains?.length && spec.domainsOnly === true ? { domains_only: true } : {}),
         };
         break;
       case 'job':

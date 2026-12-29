@@ -83,8 +83,8 @@ You choose these when you create or edit a managed service. In the Deploy flow, 
 | Option | Network | Sign-in |
 |---|---|---|
 | **Internal** | Only traffic from inside the project's network (`INGRESS_TRAFFIC_INTERNAL_ONLY`). | Not applicable. |
-| **Authenticated** (default) | Public URL (`INGRESS_TRAFFIC_ALL`). | Callers need permission in IAM (Google Cloud's permission system) to invoke it. |
-| **Public** | Public URL (`INGRESS_TRAFFIC_ALL`). | None: Soldeck grants `roles/run.invoker` to `allUsers`. Needs `run.services.setIamPolicy` and the tick **Anyone on the internet can open this service without signing in.** |
+| **Authenticated** (default) | Public URL (`INGRESS_TRAFFIC_ALL`, or `INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER` with **Only answer on these domains**). | Callers need permission in IAM (Google Cloud's permission system) to invoke it. |
+| **Public** | Public URL (`INGRESS_TRAFFIC_ALL`, or `INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER` with **Only answer on these domains**). | None: Soldeck grants `roles/run.invoker` to `allUsers`. Needs `run.services.setIamPolicy` and the tick **Anyone on the internet can open this service without signing in.** |
 
 ### Services that may call it
 
@@ -96,6 +96,7 @@ You can let one service of an environment call another directly. In the called s
 The caller sends a Google ID token for that address in the `Authorization: Bearer <token>` header. On Cloud Run it gets one from the metadata server: `GET http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience=<the address>` with the header `Metadata-Flavor: Google`. Google's client libraries do the same.
 
 - The called service must be **Authenticated** or **Public**. One Cloud Run service calls another over the internet, so an **Internal** service cannot take callers; choosing **Internal** clears the list.
+- A service set to **Only answer on these domains** cannot take callers either, because callers use its `run.app` address.
 - Choosing callers needs `run.services.setIamPolicy`, like **Public**.
 - Adding a caller gives it a new variable, so the caller gets a new revision. It gets the caller's traffic once ready, like any settings change; the form and the preview say so.
 - The preview names each permission ("Create Permission to call (Cloud Run invoker) Service shop-worker for Service shop-api") and the variable the caller gets or loses. Removing a caller removes both.
@@ -157,22 +158,24 @@ There are two ways to give a service your own domain. Use **a load balancer** un
 | Fixed cost | About $18 a month for the whole project, however many domains use it | None |
 | How it is made | A setting of the service, with the usual preview and approval | At once, from the service page |
 | Domain ownership | Not checked: the certificate is issued once the domain's DNS points at the load balancer | Your Google account must be a verified owner |
+| Closing the `run.app` address | Optional (**Only answer on these domains**) | No: the `run.app` address stays reachable |
 
 ### Domains on a load balancer
 
 1. On the service page, choose **Edit configuration** (or fill in the same fields when you create the service).
 2. Under **Domains**, enter one domain per line, for example `www.example.com`. A service takes up to 5, and an environment up to 15.
-3. Optional: under **Cloud DNS zone for these domains**, enter the name of a Cloud DNS zone in this project that holds the domains (the zone's name, such as `example-com`, not the domain). Soldeck then creates each domain's address record there. Leave it empty when the DNS is hosted somewhere else.
-4. Save, read the preview and approve it as for any change. The preview lists each piece it creates, such as **Load balancer address (public)** and **HTTPS certificate for domain www.example.com**, and the cost.
-5. Open **Settings** on the service page. **Domains on the load balancer** shows the address. Unless you named a Cloud DNS zone, create an **A** record for each domain that points at it, where the domain's DNS is hosted.
-6. Wait for **HTTPS ready**. Google issues each certificate once it sees the domain pointing at the load balancer. This usually takes under an hour and can take longer. Until then the domain shows **Waiting for DNS** or **Certificate being issued**, and the panel looks again every 15 seconds.
+3. Optional: tick **Only answer on these domains** if the service should stop answering on its `run.app` address from the internet.
+4. Optional: under **Cloud DNS zone for these domains**, enter the name of a Cloud DNS zone in this project that holds the domains (the zone's name, such as `example-com`, not the domain). Soldeck then creates each domain's address record there. Leave it empty when the DNS is hosted somewhere else.
+5. Save, read the preview and approve it as for any change. The preview lists each piece it creates, such as **Load balancer address (public)** and **HTTPS certificate for domain www.example.com**, and the cost.
+6. Open **Settings** on the service page. **Domains on the load balancer** shows the address. Unless you named a Cloud DNS zone, create an **A** record for each domain that points at it, where the domain's DNS is hosted.
+7. Wait for **HTTPS ready**. Google issues each certificate once it sees the domain pointing at the load balancer. This usually takes under an hour and can take longer. Until then the domain shows **Waiting for DNS** or **Certificate being issued**, and the panel looks again every 15 seconds.
 
 What you get:
 
 - **One load balancer per environment.** The first domain in an environment creates it, with one public address shared by every domain of that environment. Later domains add only a certificate and a rule. Removing the last domain deletes the load balancer and releases the address, so a domain you add later gets a new address.
 - **HTTPS only.** Port 443 serves your domains with certificates Google issues and renews. Port 80 only redirects to HTTPS. A request for a name that is not one of the domains (the bare address, for example) is redirected to the environment's first domain in alphabetical order.
 - **The service must be Authenticated or Public.** An **Internal** service cannot have a domain, and choosing **Internal** removes its domains. On an **Authenticated** service, callers still need permission and a Google identity token on the domain, exactly as on its `run.app` address.
-- **The `run.app` address keeps working.** The load balancer is another way in, not the only one: Soldeck does not restrict the service to load balancer traffic.
+- **Closing the `run.app` address is optional.** By default the `run.app` address keeps working alongside your domains. Tick **Only answer on these domains** to close it: requests to the `run.app` address from the internet then stop answering (Google answers 404), and the service cannot also use **Services that may call it**, because those callers use the `run.app` address. A service whose Blueprint gives it its own `run.app` address in a variable (n8n, for its webhooks) cannot use it either. Your domains keep working, and Google's own callers in the same project (Pub/Sub or Cloud Scheduler, for example) keep reaching the service. Soldeck can no longer test a staged revision of the service from your computer, because that test calls the `run.app` address: the check says so and stays **unavailable**.
 - **A domain belongs to one service** in the project. Soldeck refuses to give it to a second one: "`<domain>` is already a domain of service `<name>` in this project."
 - **Cost.** About $18 a month for the project's first 5 load balancer ports (Soldeck uses 2 per environment), plus about $0.008 per GB that passes through. The address and the certificates are free. The cost estimate counts this once.
 - **Permissions and APIs.** Needs the Compute Engine API (and the Cloud DNS API when you name a zone), which Soldeck turns on with the change as it does for other resources, and the permission to create a load balancer (`compute.globalForwardingRules.create`, held by Owner, Editor and Compute Load Balancer Admin). Without it the **Domains** field is disabled and says so; a service that already has domains keeps the field, so you can still remove one.

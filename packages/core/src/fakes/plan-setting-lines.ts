@@ -89,6 +89,18 @@ function secretVariableLines(before: Spec, after: Spec): string[] {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
+/**
+ * A Service spec as the real plan sees its reach: answering only on its domains is Cloud Run's
+ * ingress for internal and load balancer traffic, so it reads as an ingress line, as in the real
+ * preview, and never as a setting of its own.
+ */
+function asPlanned(kind: Kind, spec: Spec): Spec {
+  if (kind !== 'service') return spec;
+  const { domainsOnly, ...rest } = spec;
+  const onlyDomains = domainsOnly === true && spec.ingress === 'public' && Array.isArray(spec.domains) && spec.domains.length > 0;
+  return onlyDomains ? { ...rest, ingress: 'INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER' } : rest;
+}
+
 /** Settings that apply only while another is on; once it is off they read "not used" (as in the real preview). */
 const DEPENDS_ON: Partial<Record<string, string>> = { diskAutoresizeLimitGb: 'diskAutoresize', backupStartTime: 'backupEnabled' };
 
@@ -104,7 +116,9 @@ function dependentLine(field: string, setting: SettingName, before: Spec, after:
  * nothing the real plan would change differs (a list Soldeck keeps in any order, such as the services
  * that may call this one, only reordered): the fake then lists no update, as a real plan would not.
  */
-export function fakeSettingLines(kind: Kind, before: Spec, after: Spec): string[] {
+export function fakeSettingLines(kind: Kind, specBefore: Spec, specAfter: Spec): string[] {
+  const before = asPlanned(kind, specBefore);
+  const after = asPlanned(kind, specAfter);
   const lines: string[] = [];
   let other = 0;
   for (const field of new Set([...Object.keys(before), ...Object.keys(after)])) {
@@ -157,7 +171,8 @@ const CREATE_SUMMARY: Record<Kind, string[]> = {
 };
 
 /** The main settings of a resource being created, on one line. */
-export function fakeCreateLines(kind: Kind, spec: Spec): string[] {
+export function fakeCreateLines(kind: Kind, specAsSaved: Spec): string[] {
+  const spec = asPlanned(kind, specAsSaved);
   const line = createSummaryLine(CREATE_SUMMARY[kind].flatMap(field => {
     const mapped = FIELDS[kind][field];
     if (!mapped) return [];

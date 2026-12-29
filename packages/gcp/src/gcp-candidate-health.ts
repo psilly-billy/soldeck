@@ -11,6 +11,7 @@ interface CloudRunService {
   uri?: string;
   urls?: string[];
   etag?: string;
+  ingress?: string;
   reconciling?: boolean;
   traffic?: TrafficTarget[];
   trafficStatuses?: TrafficTarget[];
@@ -41,8 +42,12 @@ function verifiedEndpoint(service: CloudRunService, target: CandidateHealthTarge
   if (!audience || !endpoint || !baseUrls.some(base => base && endpoint.hostname === target.tag + '---' + base.hostname)) {
     return null;
   }
-  return { endpoint, audience, etag: service.etag };
+  return { endpoint, audience, etag: service.etag, ingress: service.ingress };
 }
+
+/** Why a staged revision of a service that does not accept requests from the internet cannot be tested from here. */
+export const NOT_FROM_THE_INTERNET = 'This service does not accept requests from the internet at its run.app address '
+  + '(it is Internal, or answers only on its domains), so Soldeck cannot test the staged revision from this computer.';
 
 export class GcpCandidateHealthAdapter {
   private readonly tokenProvider: GcpUserTokenProvider;
@@ -70,6 +75,9 @@ export class GcpCandidateHealthAdapter {
     try {
       const verified = await read();
       if (!verified) return result('unavailable', 'Cloud Run has no verified zero-percent testing URL for this revision.');
+      // An Internal service, or one that answers only on its domains, refuses requests from the
+      // internet at its run.app address, so a request from this computer could only come back 404.
+      if (verified.ingress && verified.ingress !== 'INGRESS_TRAFFIC_ALL') return result('unavailable', NOT_FROM_THE_INTERNET);
       const token = await this.tokenProvider.getRunIdentityToken(target.projectId, verified.audience.origin, signal);
       const response = await (this.options.fetchImpl ?? globalThis.fetch)(verified.endpoint.origin + path, {
         method: 'GET', redirect: 'manual', signal,
