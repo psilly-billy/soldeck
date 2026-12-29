@@ -2,6 +2,7 @@ import type { GcpProjectAccess } from './gcp-permissions';
 
 export * from './buckets';
 export * from './billing';
+export * from './budget-alerts';
 
 export interface CloudTargetInput {
   projectId: string;

@@ -21,9 +21,9 @@ import { plainMessage } from '@/lib/plain-messages';
 import { parseTimestamp } from '@/lib/time';
 import { ApiMutationDialog } from './api-mutation-dialog';
 import {
-  BillingClientError, billingRequestJson, budgetFilterTags, budgetPeriodLabel, budgetScopeLabel,
-  formatDecimalMoney, googleBillingLinks, payPerUseNote,
+  BillingClientError, billingRequestJson, googleBillingLinks, payPerUseNote,
 } from './billing-model';
+import { ConfiguredBudgetsPanel } from './configured-budgets-panel';
 import { useIam } from './iam-context';
 import { RESOURCE_KINDS, type WorkspaceResource } from './model';
 import { ConsoleLink, EmptyState, InlineAlert, KindIcon, OriginBadge, Panel, SectionHeader, StatusBadge, StatusPill } from './primitives';
@@ -125,7 +125,18 @@ function GoogleBillingLinks({ billing }: { billing: CloudTargetBilling | null })
           {label}<ArrowUpRight className="size-3.5" aria-hidden="true" />
         </a>
       ))}
-      {noBudget && <span className="text-xs text-muted-foreground">No budget alert is set. Google can email you when spending passes an amount.</span>}
+      {noBudget && (
+        <span className="text-xs text-muted-foreground">
+          No budget alert is set. Use{' '}
+          <a
+            href="#configured-budgets"
+            className="font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          >
+            New budget alert
+          </a>{' '}
+          below so Google emails you when spending passes an amount.
+        </span>
+      )}
     </nav>
   );
 }
@@ -449,7 +460,6 @@ function CostScanSection({ disconnected }: { disconnected: boolean }) {
 }
 
 export function BillingTab({ disconnected = false }: { disconnected?: boolean }) {
-  const consoleHref = useConsoleHref();
   const { target } = useWorkspace();
   const { reload: reloadIam } = useIam();
   const [billing, setBilling] = useState<CloudTargetBilling | null>(null);
@@ -631,7 +641,6 @@ export function BillingTab({ disconnected = false }: { disconnected?: boolean })
   }
 
   const conn = billing?.connection ?? null;
-  const budgets = billing?.budgets ?? null;
 
   return (
     <div className="grid max-w-5xl gap-8">
@@ -721,74 +730,16 @@ export function BillingTab({ disconnected = false }: { disconnected?: boolean })
             </Panel>
 
             {/* Configured Budgets */}
-            <Panel className="grid gap-3 p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-sm font-semibold text-foreground">Configured budgets</h3>
-                  {budgets?.stale && <StatusPill tone="warning" title="Soldeck could not refresh this. It shows the last answer it got.">May be out of date</StatusPill>}
-                </div>
-                {budgets?.observedAt && (
-                  <span className="text-[11px] text-muted-foreground">
-                    Observed by Soldeck <RelativeTime value={budgets.observedAt} />
-                  </span>
-                )}
-              </div>
-
-              {budgets?.error && renderSectionError(
-                'budgets',
-                budgets.error,
-                'Could not list Cloud Billing Budgets.',
-              )}
-
-              {budgets?.data && budgets.data.length === 0 ? (
-                <p className="text-xs text-muted-foreground">No Cloud Billing budgets apply to this project.</p>
-              ) : budgets?.data && budgets.data.length > 0 ? (
-                <ul className="grid gap-2.5">
-                  {budgets.data.map(budget => {
-                    const tags = budgetFilterTags(budget);
-                    return (
-                      <li key={budget.name} className="grid gap-1.5 rounded-lg border border-border bg-muted/20 p-3 text-xs">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-semibold text-foreground">{budget.displayName}</span>
-                            <StatusPill tone="neutral">{budgetScopeLabel(budget.scope)}</StatusPill>
-                          </div>
-                          <a
-                            href={consoleHref(budget.consoleUrl)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
-                          >
-                            Budgets Console
-                            <ArrowUpRight className="size-3" aria-hidden="true" />
-                          </a>
-                        </div>
-                        <p className="text-muted-foreground">
-                          Amount:{' '}
-                          <strong className="font-mono text-foreground">
-                            {budget.amount.type === 'specified'
-                              ? formatDecimalMoney(budget.amount.money.amount, budget.amount.money.currency)
-                              : 'Last period spend'}
-                          </strong>
-                          {' · '}
-                          {budgetPeriodLabel(budget.period)}
-                        </p>
-                        {budget.thresholds.length > 0 && (
-                          <p className="text-muted-foreground">
-                            Alert thresholds:{' '}
-                            {budget.thresholds.map(t => `${Math.round(t.thresholdPercent * 100)}% (${t.spendBasis.toLowerCase().replaceAll('_', ' ')})`).join(', ')}
-                          </p>
-                        )}
-                        {tags.length > 0 && (
-                          <p className="text-[11px] text-muted-foreground">Filters: {tags.join(' · ')}</p>
-                        )}
-                      </li>
-                    );
-                  })}
-                  <li className="list-none"><GoogleAccountNote className="text-[11px] text-muted-foreground" /></li>
-                </ul>
-              ) : null}
-            </Panel>
+            {/* Keyed by project: an open dialog or a notice never carries over to another project. */}
+            <ConfiguredBudgetsPanel
+              key={target.id}
+              targetId={target.id}
+              projectId={target.projectId}
+              billing={billing}
+              disconnected={disconnected}
+              onBillingUpdated={setBilling}
+              renderSectionError={renderSectionError}
+            />
           </>
         )}
       </section>

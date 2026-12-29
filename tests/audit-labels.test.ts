@@ -85,6 +85,7 @@ describe('activity categories', () => {
     expect(DEFAULT_ACTIVITY_CATEGORY).toBe('infrastructure');
     expect(auditActionCategory('something_new')).toBe('infrastructure');
     expect(actionsForCategory('billing')).toEqual([
+      'billing_budget_create', 'billing_budget_delete', 'billing_budget_update',
       'billing_export_config_cleared', 'billing_export_config_saved', 'billing_refresh',
       'cloud_audit_completed', 'cloud_audit_requested', 'install_cost_confirmation_changed',
     ]);

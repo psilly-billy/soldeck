@@ -6,11 +6,15 @@ import {
   type BillingPort,
   type ProjectBillingInfo,
 } from '../../core/src/billing';
+import {
+  BUDGET_NAME_PATTERN, BUDGET_PERMISSIONS, budgetConflictError, budgetMoney, budgetNotFoundError, budgetWriteGuidance,
+  type BudgetAccess, type ParsedBudgetAlert,
+} from '../../core/src/budget-alerts';
 import { GCP_SERVICE_NAME_PATTERN } from '../../core/src/apis';
 import { GcpCredentialsError, rememberQuotaProjectRefused } from './gcp-user-credentials';
 import { isUserProjectDenied } from './gcp-denied';
 import { GcpUserTokenProvider } from './gcp-token-provider';
-import { GoogleInvalidAnswerError, readGoogleError, readGoogleJson } from './google-json';
+import { GoogleInvalidAnswerError, readGoogleBody, readGoogleError, readGoogleJson } from './google-json';
 import { googleFetch, isGoogleRead, isTransientAnswer, transientReadMessage, type TransientReadOptions } from './transient-read';
 
 export type { BillingPort } from '../../core/src/billing';
@@ -52,7 +56,8 @@ function extractErrorConsumer(error: GoogleError = {}): string | undefined {
   return typeof disabled?.metadata?.consumer === 'string' ? disabled.metadata.consumer.trim() : undefined;
 }
 
-function providerError(api: string, status: number, error: GoogleError = {}, consumerProjectId?: string): BillingError {
+/** `write`: the request changes a budget, so a refusal names the role that may, and a changed etag is a conflict. */
+function providerError(api: string, status: number, error: GoogleError = {}, consumerProjectId?: string, write = false): BillingError {
   const details = [...(error.details ?? []), ...(error.errors ?? [])];
   const reasons = details.map(detail => detail.reason?.toLowerCase());
   if (reasons.includes('service_disabled') || reasons.includes('accessnotconfigured')) {
@@ -84,8 +89,22 @@ function providerError(api: string, status: number, error: GoogleError = {}, con
   }
   if (status === 401 || status === 403 || error.status === 'PERMISSION_DENIED' ||
       reasons.includes('accessdenied') || reasons.includes('permission_denied') || reasons.includes('forbidden')) {
+    if (write && api === budgetsApi) {
+      return new BillingError('permission_denied', 'Google Cloud did not let your account change budgets on this billing account.', 403,
+        budgetWriteGuidance());
+    }
     return new BillingError('permission_denied', 'Google Cloud denied billing access.', 403,
       { api, roles: roles[api], message: permissionGuidance[api] });
+  }
+  // A changed etag is answered 400 FAILED_PRECONDITION "Precondition check failed."
+  if (write && (status === 409 || status === 412 || error.status === 'ABORTED'
+    || (error.status === 'FAILED_PRECONDITION' && /precondition check failed/i.test(String(error.message ?? ''))))) return budgetConflictError();
+  if (write && (status === 404 || error.status === 'NOT_FOUND')) return budgetNotFoundError();
+  if (write && (status === 400 || error.status === 'INVALID_ARGUMENT' || error.status === 'FAILED_PRECONDITION')) {
+    // Google's own sentence says what it refused (a currency or a limit, for example).
+    const said = typeof error.message === 'string' ? error.message.replace(/\s+/g, ' ').trim().slice(0, 300) : '';
+    return new BillingError('invalid_request', 'Google Cloud refused these budget settings.', 400,
+      { api, message: said ? `Google Cloud said: ${said}` : 'Check the amount and the alert levels, then try again.' });
   }
   if (status === 408 || status === 504 || error.status === 'DEADLINE_EXCEEDED') {
     return new BillingError('provider_timeout', 'Google Cloud billing request timed out.', 504);
@@ -150,6 +169,8 @@ interface GoogleBudget {
     customPeriod?: { startDate?: GoogleDate; endDate?: GoogleDate };
   };
   thresholdRules?: { thresholdPercent: number; spendBasis?: string }[];
+  notificationsRule?: { enableProjectLevelRecipients?: boolean };
+  etag?: string;
 }
 
 function formatDate(date?: GoogleDate): string | null {
@@ -176,11 +197,21 @@ function budgetForProject(budget: GoogleBudget, projectReferences: string[], acc
   } = budget.budgetFilter ?? {};
   if (projects.length && !projects.some(project => projectReferences.includes(project))) return null;
   const filtered = services.length || subaccounts.length || resourceAncestors.length || Object.keys(labels).length;
+  // This project named by its ID and by its number is still one project.
+  const others = projects.filter(project => !projectReferences.includes(project)).length;
+  const covered = others + (projects.length > others ? 1 : 0);
+  const scope = filtered ? 'filtered' : covered > 1 ? 'multiple_projects' : covered ? 'project' : 'billing_account';
+  const amount = budgetAmount(budget.amount);
+  // Only a budget for this project alone is Soldeck's to change. Editing also needs the shape the
+  // form shows: a set amount for each calendar month, all credits treated alike.
+  const deletable = scope === 'project';
+  const editable = deletable && amount.type === 'specified' && !customPeriod && calendarPeriod === 'MONTH'
+    && creditTypes.length === 0 && creditTypesTreatment !== 'INCLUDE_SPECIFIED_CREDITS';
   return {
     name: budget.name,
     displayName: budget.displayName ?? budget.name,
-    scope: filtered ? 'filtered' : projects.length > 1 ? 'multiple_projects' : projects.length ? 'project' : 'billing_account',
-    amount: budgetAmount(budget.amount),
+    scope,
+    amount,
     period: customPeriod
       ? { type: 'custom', startDate: formatDate(customPeriod.startDate), endDate: formatDate(customPeriod.endDate) }
       : { type: 'calendar', calendarPeriod },
@@ -189,8 +220,33 @@ function budgetForProject(budget: GoogleBudget, projectReferences: string[], acc
     })),
     filterSummary: { projects, services, subaccounts, labels, resourceAncestors, creditTypes, creditTypesTreatment },
     consoleUrl: billingAccountBudgetsConsoleUrl(account),
+    etag: typeof budget.etag === 'string' && budget.etag ? budget.etag : null,
+    emailProjectOwners: budget.notificationsRule?.enableProjectLevelRecipients === true,
+    editable,
+    deletable,
   };
 }
+
+/** The fields of a budget Soldeck sets, as Google's Budget resource names them. */
+function budgetBody(input: ParsedBudgetAlert, currency: string | null) {
+  return {
+    displayName: input.displayName,
+    amount: { specifiedAmount: budgetMoney(input.amount, currency) },
+    thresholdRules: input.thresholds.map(threshold => ({
+      thresholdPercent: threshold.percent / 100,
+      spendBasis: threshold.forecast ? 'FORECASTED_SPEND' : 'CURRENT_SPEND',
+    })),
+  };
+}
+
+/**
+ * What an edit changes, and nothing else: filters, credits, Pub/Sub and monitoring channels set
+ * elsewhere stay. The body of an edit carries no `budgetFilter`, so it never changes what the budget covers.
+ * Not the owners' emails: Google keeps that choice from the create and ignores an edit that turns it on.
+ * The etag is named only when one is sent, because Google checks it only when the mask names it.
+ */
+const BUDGET_UPDATE_FIELDS = ['displayName', 'amount.specifiedAmount', 'thresholdRules'];
+const BILLING_ACCOUNT_PATTERN = /^billingAccounts\/[A-Za-z0-9-]+$/;
 
 export class GcpBillingAdapter implements BillingPort {
   constructor(
@@ -261,7 +317,7 @@ export class GcpBillingAdapter implements BillingPort {
         const rawConsumer = extractErrorConsumer(rawError);
         if (quota && countedAgainst(rawError, quota)) {
           // Counted against the project being viewed, and the API is off there: say so, with the switch.
-          throw providerError(api, response.status, withConsumer(rawError, quota.projectId), undefined);
+          throw providerError(api, response.status, withConsumer(rawError, quota.projectId), undefined, !read);
         }
         const numberMatch = rawConsumer ? CONSUMER_PROJECT_NUMBER_PATTERN.exec(rawConsumer) : null;
         if (numberMatch) {
@@ -283,9 +339,15 @@ export class GcpBillingAdapter implements BillingPort {
           // A project the account cannot look up is not one of the user's (Google's own sign-in project,
           // for example): "turn the API on" would be wrong advice there.
           if (!resolvedId) throw foreignConsumerError(api, rawError, rawConsumer!, quotaRefused ? quota?.projectId : undefined);
-          throw providerError(api, response.status, withConsumer(rawError, resolvedId), undefined);
+          throw providerError(api, response.status, withConsumer(rawError, resolvedId), undefined, !read);
         }
-        throw providerError(api, response.status, rawError, consumerProjectId);
+        throw providerError(api, response.status, rawError, consumerProjectId, !read);
+      }
+      if ((init.method ?? 'GET').toUpperCase() === 'DELETE') {
+        // A delete answers Google's empty object, which some answers send as no body at all.
+        const body = await readGoogleBody(response);
+        if (body.kind === 'not-json') throw new GoogleInvalidAnswerError(response.status);
+        return (body.kind === 'json' ? body.value : {}) as T;
       }
       return await readGoogleJson<T>(response);
     } catch (error) {
@@ -311,16 +373,22 @@ export class GcpBillingAdapter implements BillingPort {
     };
   }
 
-  async listBudgets({ projectId }: { projectId: string }, account: string): Promise<BillingBudget[]> {
-    if (!/^billingAccounts\/[A-Za-z0-9-]+$/.test(account)) throw providerError(budgetsApi, 400);
-    const signal = AbortSignal.timeout(20_000);
+  /** The project's number, the references a budget filter may use for it, and the quota project of budget calls. */
+  private async budgetProject(projectId: string, signal: AbortSignal) {
     const project = await this.request<{ projectNumber?: string }>(
       projectId, projectsApi, `/v1/projects/${encodeURIComponent(projectId)}`, signal,
     );
     if (!project.projectNumber || !/^\d+$/.test(project.projectNumber)) throw providerError(projectsApi, 400);
     const references = [`projects/${project.projectNumber}`, `projects/${projectId}`];
-    // Budgets are read with the viewed project as quota project (see `request`).
+    // Budgets are read and written with the viewed project as quota project (see `request`).
     const quota: QuotaTarget = { projectId, projectNumber: project.projectNumber };
+    return { projectNumber: project.projectNumber, references, quota };
+  }
+
+  async listBudgets({ projectId }: { projectId: string }, account: string): Promise<BillingBudget[]> {
+    if (!BILLING_ACCOUNT_PATTERN.test(account)) throw providerError(budgetsApi, 400);
+    const signal = AbortSignal.timeout(20_000);
+    const { references, quota } = await this.budgetProject(projectId, signal);
     const budgets: BillingBudget[] = [];
     const seen = new Set<string>();
     let token: string | undefined;
@@ -339,5 +407,77 @@ export class GcpBillingAdapter implements BillingPort {
       if (token) seen.add(token);
     } while (token);
     return budgets;
+  }
+
+  /**
+   * Which budget permissions the account holds on the billing account, and its currency. Billing
+   * account permissions cannot be asked in the project-level check (gcp-permissions.ts), so they
+   * are asked of the billing account itself. A refused currency read leaves the currency unknown.
+   */
+  async readBudgetAccess({ projectId }: { projectId: string }, account: string): Promise<BudgetAccess> {
+    if (!BILLING_ACCOUNT_PATTERN.test(account)) throw providerError(billingApi, 400);
+    const signal = AbortSignal.timeout(15_000);
+    const asked = Object.values(BUDGET_PERMISSIONS);
+    const [held, currency] = await Promise.all([
+      this.request<{ permissions?: unknown }>(projectId, billingApi, `/v1/${account}:testIamPermissions`, signal,
+        { method: 'POST', body: JSON.stringify({ permissions: asked }) }),
+      this.request<{ currencyCode?: unknown }>(projectId, billingApi, `/v1/${account}`, signal)
+        .then(body => typeof body.currencyCode === 'string' && /^[A-Z]{3}$/.test(body.currencyCode) ? body.currencyCode : null)
+        .catch(() => null),
+    ]);
+    const permissions = Array.isArray(held.permissions) ? held.permissions : [];
+    return {
+      canCreate: permissions.includes(BUDGET_PERMISSIONS.create),
+      canUpdate: permissions.includes(BUDGET_PERMISSIONS.update),
+      canDelete: permissions.includes(BUDGET_PERMISSIONS.delete),
+      currency,
+    };
+  }
+
+  /** Sent once: a create that timed out may have been made, and the next read shows whether. */
+  async createBudget({ projectId }: { projectId: string }, account: string, input: ParsedBudgetAlert,
+    currency: string | null): Promise<BillingBudget> {
+    if (!BILLING_ACCOUNT_PATTERN.test(account)) throw providerError(budgetsApi, 400);
+    const signal = AbortSignal.timeout(30_000);
+    const { projectNumber, references, quota } = await this.budgetProject(projectId, signal);
+    const created = await this.request<GoogleBudget>(projectId, budgetsApi, `/v1/${account}/budgets`, signal, {
+      method: 'POST',
+      body: JSON.stringify({
+        ...budgetBody(input, currency),
+        // Only this switch: the default emails to billing account administrators and users stay on.
+        notificationsRule: { enableProjectLevelRecipients: input.emailProjectOwners },
+        // Google's default credit treatment (all credits) is kept by leaving it out.
+        budgetFilter: { projects: [`projects/${projectNumber}`], calendarPeriod: 'MONTH' },
+      }),
+    }, projectId, quota);
+    return this.readBack(created, references, account);
+  }
+
+  async updateBudget({ projectId }: { projectId: string }, budgetName: string, input: ParsedBudgetAlert, etag: string | null,
+    currency: string | null): Promise<BillingBudget> {
+    if (!BUDGET_NAME_PATTERN.test(budgetName)) throw budgetNotFoundError();
+    const signal = AbortSignal.timeout(30_000);
+    const { references, quota } = await this.budgetProject(projectId, signal);
+    const search = new URLSearchParams({ updateMask: [...BUDGET_UPDATE_FIELDS, ...(etag ? ['etag'] : [])].join(',') });
+    const updated = await this.request<GoogleBudget>(projectId, budgetsApi, `/v1/${budgetName}?${search}`, signal, {
+      method: 'PATCH',
+      // With the etag, Google refuses the edit when the budget changed since it was read.
+      body: JSON.stringify({ ...budgetBody(input, currency), ...(etag ? { etag } : {}) }),
+    }, projectId, quota);
+    return this.readBack(updated, references, budgetName.replace(/\/budgets\/.*$/, ''));
+  }
+
+  async deleteBudget({ projectId }: { projectId: string }, budgetName: string): Promise<void> {
+    if (!BUDGET_NAME_PATTERN.test(budgetName)) throw budgetNotFoundError();
+    const signal = AbortSignal.timeout(30_000);
+    const { quota } = await this.budgetProject(projectId, signal);
+    await this.request(projectId, budgetsApi, `/v1/${budgetName}`, signal, { method: 'DELETE' }, projectId, quota);
+  }
+
+  private readBack(budget: GoogleBudget, references: string[], account: string): BillingBudget {
+    const item = typeof budget?.name === 'string' && BUDGET_NAME_PATTERN.test(budget.name)
+      ? budgetForProject(budget, references, account) : null;
+    if (!item) throw new BillingError('provider_error', 'Google Cloud saved the budget but answered with something Soldeck could not read. Refresh to see it.', 502);
+    return item;
   }
 }

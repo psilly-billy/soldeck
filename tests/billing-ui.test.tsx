@@ -45,12 +45,14 @@ const sampleBilling: CloudTargetBilling = {
       thresholds: [{ thresholdPercent: 0.9, spendBasis: 'CURRENT_SPEND' }],
       filterSummary: { projects: [], services: [], subaccounts: [], creditTypes: [], creditTypesTreatment: null, labels: {}, resourceAncestors: [] },
       consoleUrl: 'https://console.cloud.google.com/billing/0123-4567/budgets',
+      etag: 'etag-1', emailProjectOwners: false, editable: true, deletable: true,
     }],
     stale: false,
     observedAt: '2026-12-02T12:00:00.000Z',
   },
   attemptedAt: '2026-12-02T12:00:00.000Z',
   nextRefreshAt: null,
+  budgetAccess: null,
 };
 
 describe('BillingTab', () => {
@@ -145,7 +147,8 @@ describe('BillingTab', () => {
     const links = within(screen.getByRole('navigation', { name: 'Google billing pages' }));
     // Before the billing account is known: Google's billing home.
     expect(links.getByRole('link', { name: 'Google billing report' }).getAttribute('href')).toBe('https://console.cloud.google.com/billing');
-    expect(await screen.findByText(/No budget alert is set\. Google can email you when spending passes an amount\./)).toBeTruthy();
+    expect(await screen.findByText(/No budget alert is set\./)).toBeTruthy();
+    expect(links.getByRole('link', { name: 'New budget alert' }).getAttribute('href')).toBe('#configured-budgets');
     const report = links.getByRole('link', { name: 'Google billing report' });
     expect(report.getAttribute('href')).toBe('https://console.cloud.google.com/billing/0123-4567/reports');
     expect(report.getAttribute('target')).toBe('_blank');
