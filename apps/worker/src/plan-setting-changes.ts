@@ -773,6 +773,8 @@ function createLines(change: PlanResourceChange): string[] {
     // leaves out: Google picks its default. Only a value set but not yet known reads "known after the change".
     const parent = path.includes('.') ? path.slice(0, path.lastIndexOf('.')) : null;
     if (parent && maskAt(unknown, parent) === true && pick(after, parent) === undefined) return [];
+    // Only a private range has a size. A public address (the load balancer's) is one address.
+    if (field.setting === 'rangeSize' && pick(after, 'address_type') !== 'INTERNAL') return [];
     const value = field.read(pick(after, path));
     // CPU allocation is named only when it is not Cloud Run's default (CPU only while handling requests).
     if (field.setting === 'cpuAllocation' && value !== false) return [];

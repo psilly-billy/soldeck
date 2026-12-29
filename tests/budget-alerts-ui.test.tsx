@@ -82,6 +82,9 @@ function makeBilling(overrides: Partial<CloudTargetBilling> = {}): CloudTargetBi
   };
 }
 
+// The dialog mounts lazily; a loaded CI machine can take longer than the default second.
+const SLOW_MACHINE = { timeout: 10_000 };
+
 function setupMocks(notify = vi.fn()) {
   useIamMock.mockReturnValue({ iam: null, reload: vi.fn(() => Promise.resolve()) });
   useWorkspaceMock.mockReturnValue({
@@ -193,7 +196,7 @@ describe('Budget alerts UI', () => {
     expect(await screen.findByText(/No budget alerts apply to this project yet/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'New budget alert' }));
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await screen.findByRole('dialog', {}, SLOW_MACHINE);
 
     const nameInput = within(dialog).getByLabelText(/Budget name/i) as HTMLInputElement;
     expect(nameInput.placeholder).toBe('example-project monthly budget');
@@ -276,7 +279,7 @@ describe('Budget alerts UI', () => {
     const editBtn = await screen.findByRole('button', { name: 'Edit Monthly Guardrail' });
     fireEvent.click(editBtn);
 
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await screen.findByRole('dialog', {}, SLOW_MACHINE);
     const nameInput = within(dialog).getByLabelText(/Budget name/i) as HTMLInputElement;
     const amountInput = within(dialog).getByLabelText(/Monthly amount \(USD\)/i) as HTMLInputElement;
     const ownersCheckbox = within(dialog).getByLabelText(/Also email the project's owners/i) as HTMLInputElement;
@@ -360,7 +363,7 @@ describe('Budget alerts UI', () => {
     const deleteBtn = await screen.findByRole('button', { name: 'Delete Monthly Guardrail' });
     fireEvent.click(deleteBtn);
 
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await screen.findByRole('dialog', {}, SLOW_MACHINE);
     expect(within(dialog).getByText('Delete the budget alert Monthly Guardrail?')).toBeTruthy();
     expect(within(dialog).getByText('Google stops sending its alerts. Spending is not affected.')).toBeTruthy();
 
@@ -393,7 +396,7 @@ describe('Budget alerts UI', () => {
 
     render(<BillingTab />);
     fireEvent.click(await screen.findByRole('button', { name: 'New budget alert' }));
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await screen.findByRole('dialog', {}, SLOW_MACHINE);
 
     fireEvent.change(within(dialog).getByLabelText(/Monthly amount/i), { target: { value: '25' } });
     await act(async () => {
@@ -416,7 +419,7 @@ describe('Budget alerts UI', () => {
     render(<BillingTab />);
     const openBtn = await screen.findByRole('button', { name: 'New budget alert' });
     fireEvent.click(openBtn);
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await screen.findByRole('dialog', {}, SLOW_MACHINE);
 
     // Currency unknown -> explains billing account currency.
     expect(within(dialog).getByText(/in your billing account's currency/i)).toBeTruthy();

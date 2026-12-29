@@ -4,7 +4,7 @@ import {
   InvalidManagedResource, ManagedResourceNotFound, StalePreviewError, StructuralRecoveryConflictError, parseChangeApproval,
 } from '../../../packages/core/src/managed-resources';
 import { DeploymentConflict } from '../../../packages/core/src/deployments';
-import { managedResources } from '../../../packages/db/src/managed-resources';
+import { managedResources, UnchangedServiceSave } from '../../../packages/db/src/managed-resources';
 import { respond } from './api-route';
 import { authorizeRequest, jsonNoStore } from './auth';
 import { requestJson } from './json-body';
@@ -56,7 +56,14 @@ export function listServices(environmentId: string, get: GetResources = getManag
 }
 
 export function upsertService(environmentId: string, request: Request, get: GetResources = getManagedResources) {
-  return write(request, async (actor, input, confirmed) => (await get(actor)).upsertService(environmentId, input, confirmed));
+  return write(request, async (actor, input, confirmed) => {
+    try {
+      return await (await get(actor)).upsertService(environmentId, input, confirmed);
+    } catch (error) {
+      if (!(error instanceof UnchangedServiceSave)) throw error;
+      return { resource: error.resource, change: null, unchanged: true };
+    }
+  });
 }
 
 export function listStructuralChanges(environmentId: string, get: GetResources = getManagedResources, request?: Request) {
