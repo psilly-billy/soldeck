@@ -273,7 +273,9 @@ describe('budget alerts: Billing Budgets API writes', () => {
     const patch = new URL(String(fetcher.mock.calls[1]![0]));
     expect(fetcher.mock.calls[1]![1]?.method).toBe('PATCH');
     expect(patch.pathname).toBe('/v1/billingAccounts/AA-BB/budgets/b1');
-    expect(patch.searchParams.get('updateMask')).toBe('displayName,amount.specifiedAmount,thresholdRules,notificationsRule.enableProjectLevelRecipients');
+    // The etag is in the mask (Google checks it only then); the owners' emails are not (Google ignores an edit of them).
+    expect(patch.searchParams.get('updateMask')).toBe('displayName,amount.specifiedAmount,thresholdRules,etag');
+    expect(bodyOf(fetcher.mock.calls[1]!)).not.toHaveProperty('notificationsRule');
     expect(bodyOf(fetcher.mock.calls[1]!)).toMatchObject({
       etag: 'etag-2', amount: { specifiedAmount: { currencyCode: 'EUR', units: '1234', nanos: 500000000 } },
     });
@@ -288,6 +290,7 @@ describe('budget alerts: Billing Budgets API writes', () => {
     const { billing, fetcher } = adapter(Response.json({ projectNumber: '12345' }), Response.json(stored()));
     await billing.updateBudget(target, `${account}/budgets/b1`, alert, null, 'EUR');
     expect(bodyOf(fetcher.mock.calls[1]!)).not.toHaveProperty('etag');
+    expect(new URL(String(fetcher.mock.calls[1]![0])).searchParams.get('updateMask')).toBe('displayName,amount.specifiedAmount,thresholdRules');
   });
 
   test('a delete answered with an empty object or with no body at all succeeds; a page that is not JSON does not', async () => {
@@ -314,7 +317,7 @@ describe('budget alerts: Billing Budgets API writes', () => {
     const { billing } = adapter(
       Response.json({ projectNumber: '12345' }), Response.json({ error: { code: 403, status: 'PERMISSION_DENIED' } }, { status: 403 }),
       Response.json({ projectNumber: '12345' }), Response.json({ error: { code: 409, status: 'ABORTED' } }, { status: 409 }),
-      Response.json({ projectNumber: '12345' }), Response.json({ error: { code: 412, status: 'FAILED_PRECONDITION' } }, { status: 412 }),
+      Response.json({ projectNumber: '12345' }), Response.json({ error: { code: 400, status: 'FAILED_PRECONDITION', message: 'Precondition check failed.' } }, { status: 400 }),
       Response.json({ projectNumber: '12345' }), Response.json({ error: { code: 404, status: 'NOT_FOUND' } }, { status: 404 }),
       Response.json({ projectNumber: '12345' }),
       Response.json({ error: { code: 400, status: 'INVALID_ARGUMENT', message: 'Budget amount currency must match the billing account.' } }, { status: 400 }),

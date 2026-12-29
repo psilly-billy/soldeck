@@ -52,6 +52,8 @@ export const BUDGET_MANAGER_ROLE = 'roles/billing.costsManager';
 
 export const BUDGET_NOT_FOUND = 'Budget not found.';
 export const BUDGET_CONFLICT = 'This budget changed in Google Cloud. Refresh and try again.';
+/** Google keeps this choice from the create: an edit that turns it on is answered as done and changes nothing. */
+export const BUDGET_OWNERS_FIXED = "Emailing the project's owners is chosen when the budget is created. To change it, delete this budget and create it again.";
 
 export function budgetWriteGuidance(): BillingGuidance {
   return {

@@ -96,7 +96,9 @@ function providerError(api: string, status: number, error: GoogleError = {}, con
     return new BillingError('permission_denied', 'Google Cloud denied billing access.', 403,
       { api, roles: roles[api], message: permissionGuidance[api] });
   }
-  if (write && (status === 409 || status === 412 || error.status === 'ABORTED')) return budgetConflictError();
+  // A changed etag is answered 400 FAILED_PRECONDITION "Precondition check failed."
+  if (write && (status === 409 || status === 412 || error.status === 'ABORTED'
+    || (error.status === 'FAILED_PRECONDITION' && /precondition check failed/i.test(String(error.message ?? ''))))) return budgetConflictError();
   if (write && (status === 404 || error.status === 'NOT_FOUND')) return budgetNotFoundError();
   if (write && (status === 400 || error.status === 'INVALID_ARGUMENT' || error.status === 'FAILED_PRECONDITION')) {
     // Google's own sentence says what it refused (a currency or a limit, for example).
@@ -234,16 +236,16 @@ function budgetBody(input: ParsedBudgetAlert, currency: string | null) {
       thresholdPercent: threshold.percent / 100,
       spendBasis: threshold.forecast ? 'FORECASTED_SPEND' : 'CURRENT_SPEND',
     })),
-    // Only this switch: the default emails to billing account administrators and users stay on.
-    notificationsRule: { enableProjectLevelRecipients: input.emailProjectOwners },
   };
 }
 
 /**
  * What an edit changes, and nothing else: filters, credits, Pub/Sub and monitoring channels set
  * elsewhere stay. The body of an edit carries no `budgetFilter`, so it never changes what the budget covers.
+ * Not the owners' emails: Google keeps that choice from the create and ignores an edit that turns it on.
+ * The etag is named only when one is sent, because Google checks it only when the mask names it.
  */
-const BUDGET_UPDATE_MASK = ['displayName', 'amount.specifiedAmount', 'thresholdRules', 'notificationsRule.enableProjectLevelRecipients'].join(',');
+const BUDGET_UPDATE_FIELDS = ['displayName', 'amount.specifiedAmount', 'thresholdRules'];
 const BILLING_ACCOUNT_PATTERN = /^billingAccounts\/[A-Za-z0-9-]+$/;
 
 export class GcpBillingAdapter implements BillingPort {
@@ -442,6 +444,8 @@ export class GcpBillingAdapter implements BillingPort {
       method: 'POST',
       body: JSON.stringify({
         ...budgetBody(input, currency),
+        // Only this switch: the default emails to billing account administrators and users stay on.
+        notificationsRule: { enableProjectLevelRecipients: input.emailProjectOwners },
         // Google's default credit treatment (all credits) is kept by leaving it out.
         budgetFilter: { projects: [`projects/${projectNumber}`], calendarPeriod: 'MONTH' },
       }),
@@ -454,7 +458,7 @@ export class GcpBillingAdapter implements BillingPort {
     if (!BUDGET_NAME_PATTERN.test(budgetName)) throw budgetNotFoundError();
     const signal = AbortSignal.timeout(30_000);
     const { references, quota } = await this.budgetProject(projectId, signal);
-    const search = new URLSearchParams({ updateMask: BUDGET_UPDATE_MASK });
+    const search = new URLSearchParams({ updateMask: [...BUDGET_UPDATE_FIELDS, ...(etag ? ['etag'] : [])].join(',') });
     const updated = await this.request<GoogleBudget>(projectId, budgetsApi, `/v1/${budgetName}?${search}`, signal, {
       method: 'PATCH',
       // With the etag, Google refuses the edit when the budget changed since it was read.

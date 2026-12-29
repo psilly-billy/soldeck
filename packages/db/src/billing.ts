@@ -6,7 +6,7 @@ import {
   type ProjectBillingInfo,
 } from '../../core/src/billing';
 import {
-  BUDGET_NAME_PATTERN, MAX_PROJECT_BUDGETS, budgetNotFoundError, parseBudgetAlert, parseBudgetDelete, parseBudgetUpdate,
+  BUDGET_NAME_PATTERN, BUDGET_OWNERS_FIXED, MAX_PROJECT_BUDGETS, budgetNotFoundError, parseBudgetAlert, parseBudgetDelete, parseBudgetUpdate,
   type BudgetAccess, type ParsedBudgetAlert,
 } from '../../core/src/budget-alerts';
 import { isUuid } from '../../core/src';
@@ -337,6 +337,12 @@ export function billing(pool: Pool, actor: ActorContext, port: BillingPort, opti
       }
       if (action === 'delete' && !current.deletable) {
         throw new BillingError('budget_not_editable', 'This budget covers more than this project. Delete it in Google Cloud.', 409);
+      }
+      if (request.alert) {
+        const asked = typeof raw === 'object' && raw !== null ? (raw as { emailProjectOwners?: unknown }).emailProjectOwners : undefined;
+        if (typeof asked === 'boolean' && asked !== current.emailProjectOwners) throw new BillingError('invalid_request', BUDGET_OWNERS_FIXED, 400);
+        // Left out, it stays as it is, and the Activity entry says what the budget has.
+        request.alert.emailProjectOwners = current.emailProjectOwners;
       }
       currency = current.amount.type === 'specified' ? current.amount.money.currency : null;
       details = { budgetName: request.name, ...(request.alert ? { ...alertDetails(request.alert), currency } : { displayName: current.displayName }) };

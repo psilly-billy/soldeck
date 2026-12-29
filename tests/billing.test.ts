@@ -186,8 +186,10 @@ test('create, edit and delete a budget: each is written to Activity, and the bil
     });
 
     const name = created.budget!.name;
-    const edited = await service.updateBudget(id, { name, etag: created.budget!.etag, ...alert, amount: 250, emailProjectOwners: true });
-    expect(edited.budget).toMatchObject({ amount: { money: { amount: '250' } }, emailProjectOwners: true });
+    const edited = await service.updateBudget(id, { name, etag: created.budget!.etag, ...alert, amount: 250 });
+    expect(edited.budget).toMatchObject({ amount: { money: { amount: '250' } }, emailProjectOwners: false });
+    // Google keeps the owners' emails as created, so an edit that asks to change them is refused before it is sent.
+    await expect(service.updateBudget(id, { name, ...alert, emailProjectOwners: true })).rejects.toMatchObject({ code: 'invalid_request', status: 400 });
     expect(edited.billing.budgets.data?.[0]).toMatchObject({ amount: { money: { amount: '250' } } });
 
     const deleted = await service.deleteBudget(id, { name });
@@ -204,7 +206,7 @@ test('create, edit and delete a budget: each is written to Activity, and the bil
       projectId: 'target-project', amount: 100, budgetName: name,
       thresholds: [{ percent: 50, forecast: false }, { percent: 90, forecast: false }],
     });
-    expect(entries[2]!.details).toMatchObject({ budgetName: name, amount: 250, emailProjectOwners: true });
+    expect(entries[2]!.details).toMatchObject({ budgetName: name, amount: 250, emailProjectOwners: false });
     expect(entries[4]!.details).toMatchObject({ budgetName: name, displayName: 'target-project monthly budget' });
     expect(JSON.stringify(entries)).not.toMatch(/token|Bearer/i);
   } finally { await close(); }

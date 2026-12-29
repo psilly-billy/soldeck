@@ -319,13 +319,21 @@ function BudgetAlertForm({
           type="checkbox"
           className="mt-1"
           checked={draft.emailProjectOwners}
-          disabled={submitting}
+          // Google keeps this choice from the create and ignores an edit of it.
+          disabled={submitting || budget !== null}
           onChange={event => {
             setDraft(current => ({ ...current, emailProjectOwners: event.target.checked }));
             setServerError(null);
           }}
         />
-        <span>Also email the project&apos;s owners</span>
+        <span>
+          Also email the project&apos;s owners
+          {budget !== null && (
+            <span className="block text-xs text-muted-foreground">
+              Chosen when the budget is created. To change it, delete this budget and create it again.
+            </span>
+          )}
+        </span>
       </label>
 
       {serverError && (

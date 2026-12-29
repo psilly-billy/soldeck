@@ -119,7 +119,6 @@ export class FakeBillingAdapter implements BillingPort {
     budget.thresholds = input.thresholds.map(threshold => ({
       thresholdPercent: threshold.percent / 100, spendBasis: threshold.forecast ? 'FORECASTED_SPEND' : 'CURRENT_SPEND',
     }));
-    budget.emailProjectOwners = input.emailProjectOwners;
     budget.etag = `fake-etag-${++this.sequence}`;
   }
 }
