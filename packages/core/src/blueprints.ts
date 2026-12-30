@@ -7,7 +7,7 @@ import {
   type ManagedResource, type ServiceExposure, type ServiceSpec, type StructuralChange,
 } from './managed-resources';
 import {
-  databaseDefaults, googleRefusesBucketName, parseBucketSpec, parseDatabaseSpec, parseJobSpec, parseSecretMetadata, secretNameProblem,
+  databaseDefaults, databaseTiers, googleRefusesBucketName, parseBucketSpec, parseDatabaseSpec, parseJobSpec, parseSecretMetadata, secretNameProblem,
   type BucketSpec, type DatabaseSpec, type JobSpec, type SecretMetadata,
 } from './managed-extras';
 
@@ -33,7 +33,7 @@ export type BlueprintParameter =
   /** "Who can reach it" of the primary service, as for a Deploy. Public needs `confirmPublicAccess`. */
   | { key: 'exposure'; label: string; options: readonly ServiceExposure[]; default: ServiceExposure; help?: string }
   | { key: 'keepRunning'; label: string; default: boolean; onLabel: string; offLabel: string }
-  | { key: 'databaseTier'; label: string; options: readonly ['micro', 'small', 'medium']; default: 'micro' }
+  | { key: 'databaseTier'; label: string; options: typeof databaseTiers; default: 'micro' }
   /** Point-in-time recovery of the database: on by default, as for any new database (`databaseDefaults`). */
   | { key: 'pointInTimeRecovery'; label: string; default: boolean; help: string }
   | { key: 'schedule'; label: string; default: string };
@@ -211,7 +211,7 @@ export interface BlueprintParams {
   stackPrefix: string;
   exposure?: ServiceExposure;
   keepRunning?: boolean;
-  databaseTier?: 'micro' | 'small' | 'medium';
+  databaseTier?: typeof databaseTiers[number];
   pointInTimeRecovery?: boolean;
   schedule?: string;
 }
@@ -556,7 +556,7 @@ export const BLUEPRINT_CATALOG: readonly BlueprintDefinition[] = entries.map(([i
     });
   }
   if (db) {
-    parameters.push({ key: 'databaseTier', label: 'Database tier', options: ['micro', 'small', 'medium'], default: 'micro' });
+    parameters.push({ key: 'databaseTier', label: 'Database tier', options: databaseTiers, default: 'micro' });
     parameters.push({ key: 'pointInTimeRecovery', label: 'Point-in-time recovery', default: databaseDefaults.pointInTimeRecovery,
       help: `Lets you restore the database to any moment of the last days, not only to a nightly backup. ${POINT_IN_TIME_RECOVERY_COST.note}` });
   }
@@ -643,8 +643,9 @@ function parseParams(blueprint: BlueprintDefinition, input: unknown): BlueprintP
   if (keepRunning !== undefined && typeof keepRunning !== 'boolean') {
     throw new BlueprintError('invalid_blueprint_params', 'Set keepRunning to true or false.');
   }
-  if (databaseTier !== undefined && databaseTier !== 'micro' && databaseTier !== 'small' && databaseTier !== 'medium') {
-    throw new BlueprintError('invalid_blueprint_params', 'Choose a micro, small or medium database tier.');
+  const chosenTier = databaseTiers.find(tier => tier === databaseTier);
+  if (databaseTier !== undefined && !chosenTier) {
+    throw new BlueprintError('invalid_blueprint_params', `Choose a ${databaseTiers.slice(0, -1).join(', ')} or ${databaseTiers.at(-1)} database tier.`);
   }
   if (pointInTimeRecovery !== undefined && typeof pointInTimeRecovery !== 'boolean') {
     throw new BlueprintError('invalid_blueprint_params', 'Set point-in-time recovery to true or false.');
@@ -656,7 +657,7 @@ function parseParams(blueprint: BlueprintDefinition, input: unknown): BlueprintP
     stackPrefix,
     ...(hasExposure ? { exposure: exposure ?? DEFAULT_SERVICE_EXPOSURE } : {}),
     ...(hasKeepRunning ? { keepRunning: keepRunning ?? true } : {}),
-    ...(blueprint.parameters.some(parameter => parameter.key === 'databaseTier') ? { databaseTier: databaseTier ?? 'micro' } : {}),
+    ...(blueprint.parameters.some(parameter => parameter.key === 'databaseTier') ? { databaseTier: chosenTier ?? 'micro' } : {}),
     ...(blueprint.parameters.some(parameter => parameter.key === 'pointInTimeRecovery')
       ? { pointInTimeRecovery: pointInTimeRecovery ?? databaseDefaults.pointInTimeRecovery } : {}),
     ...(blueprint.id === 'scheduled-etl' ? { schedule: (schedule ?? defaultSchedule).trim().replace(/[ \t]+/g, ' ') } : {}),

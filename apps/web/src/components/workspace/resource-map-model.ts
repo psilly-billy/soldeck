@@ -19,6 +19,7 @@ export interface MapNode {
   statusInfo?: ResourceStatus;
   resource?: WorkspaceResource;
   schedule?: string;
+  scheduleTimeZone?: string;
   /** A schedule made outside Soldeck: when it runs (as Cloud Scheduler has it) and what it starts. */
   runs?: string | null;
   starts?: string | null;
@@ -69,10 +70,18 @@ export function buildResourceMap({ managed, external, changes, environmentId, ta
   // details, not drawn as a line: the lines here run from a workload to the data it uses.
   const nodes: MapNode[] = rows.map(row => {
     const statusInfo = resourceDisplayStatus(row);
+    const appliedTimeZone = row.kind === 'job'
+      ? (typeof (row.managed?.appliedTopology as { timeZone?: unknown } | null | undefined)?.timeZone === 'string'
+          ? (row.managed?.appliedTopology as { timeZone: string }).timeZone
+          : typeof row.managed?.appliedSpec?.timeZone === 'string'
+            ? row.managed.appliedSpec.timeZone
+            : undefined)
+      : undefined;
     return {
       key: row.key, name: row.name, kind: row.kind, origin: row.origin, region: row.region,
       status: statusInfo.label, tone: statusInfo.tone, statusInfo, resource: row,
       schedule: row.kind === 'job' ? row.managed?.appliedTopology?.schedule : undefined,
+      scheduleTimeZone: appliedTimeZone,
       ...(row.kind === 'schedule' ? {
         runs: scheduleCadenceText(row.external?.metadata), starts: scheduleTargetSummary(row.external?.metadata),
       } : {}),

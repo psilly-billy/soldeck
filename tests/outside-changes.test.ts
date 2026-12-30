@@ -350,6 +350,23 @@ describe('a change that sets back settings changed outside Soldeck', () => {
     ]);
   });
 
+  it('names a Scheduler job whose time zone was changed outside Soldeck', () => {
+    const address = 'google_cloud_scheduler_job.jobs["job-1"]';
+    const schedule = (zone: string) => ({
+      name: 'nightly-report', schedule: '0 3 * * *', time_zone: zone, paused: false, state: 'ENABLED',
+      http_target: [{ uri: 'https://run.googleapis.com/v2/projects/example-project/locations/europe-west1/jobs/report:run', http_method: 'POST' }],
+    });
+    const stored = schedule('Europe/Berlin');
+    const live = schedule('America/New_York');
+    const sentences = describeOutsideChanges(view(
+      [change(address, 'google_cloud_scheduler_job', 'job-1', 'jobs', ['update'], live, stored)],
+      [change(address, 'google_cloud_scheduler_job', 'job-1', 'jobs', ['update'], stored, live)],
+    ), new Map([['job-1', 'nightly-report']]));
+    expect(sentences).toEqual([
+      'Scheduler job nightly-report: the time zone is America/New_York in Google Cloud, changed outside Soldeck. This change sets it to Europe/Berlin.',
+    ]);
+  });
+
   it('counts attributes without a plain name, never shows their internal path or a sensitive value', () => {
     const address = 'google_sql_database_instance.databases["db-1"]';
     const db = (zone: string, collation: string) => ({ name: 'main', settings: [{ tier: 'db-f1-micro', time_zone: zone, collation }] });

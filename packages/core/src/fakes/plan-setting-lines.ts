@@ -8,6 +8,7 @@
 import { DATABASE_MACHINES } from '../cost-estimate';
 import type { PlannedResource, WorkloadEnvVar } from '../managed-resources';
 import { secretVariableName } from '../managed-extras';
+import { DEFAULT_SCHEDULE_TIME_ZONE } from '../schedule-time-zones';
 import { databaseEngine, iamAuthenticationFlag } from '../database-engines';
 import {
   createSummaryLine, databaseFlagLine, envChangeLine, labelLine, lifecycleRuleLines, lifecycleRuleWords, otherSettingsLine,
@@ -37,6 +38,8 @@ const FIELDS: Record<Kind, Record<string, SettingName | readonly [SettingName, (
   job: {
     command: 'command', args: 'args', cpuPreset: 'cpu', memoryPreset: 'memory', maxRetries: 'maxRetries',
     taskTimeoutSeconds: 'taskTimeout', schedule: 'schedule', externalDatabaseIds: 'externalDatabases',
+    // A Job without a time zone runs its schedule in Etc/UTC, as the real Scheduler job does.
+    timeZone: ['timeZone', value => value ?? DEFAULT_SCHEDULE_TIME_ZONE],
   },
   database: {
     // Both are the one `database_version` of the real preview, whose words name the engine by the value.
@@ -130,6 +133,8 @@ export function fakeSettingLines(kind: Kind, specBefore: Spec, specAfter: Spec):
     if (NOT_SETTINGS.has(field) || same(before[field], after[field])) continue;
     if (field === 'env' || FLAG_FIELDS.has(field) || field === 'labels' || field === 'lifecycle' || field === 'variables') continue;
     if (kind === 'topic' && (field === 'publishers' || field === 'push' || field === 'pullers')) continue;
+    // A schedule added or removed creates or deletes the Scheduler job, time zone and all: no line of its own.
+    if (field === 'timeZone' && (before.schedule === undefined || after.schedule === undefined)) continue;
     const mapped = FIELDS[kind][field];
     if (!mapped) { other += 1; continue; }
     const [setting, read] = typeof mapped === 'string' ? [mapped, (value: unknown) => value] as const : mapped;

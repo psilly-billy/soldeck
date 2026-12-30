@@ -150,7 +150,7 @@ const ALLOWED_PATHS = new Set([
       'requestTimeoutSeconds', 'minInstances', 'maxInstances', 'ingress', 'allowUnauthenticated', 'env', 'env[]',
       'env[].name', 'env[].value', 'invokers', 'invokers[]', 'ownUrlEnv', 'ownUrlEnv[]', 'cpuAlwaysAllocated', 'computeDriver',
       // job
-      'command', 'command[]', 'args', 'args[]', 'schedule', 'maxRetries', 'taskTimeoutSeconds',
+      'command', 'command[]', 'args', 'args[]', 'schedule', 'timeZone', 'maxRetries', 'taskTimeoutSeconds',
       // database
       'databaseFlags', 'databaseFlags.*', 'deletionProtection', 'readReplicas', 'readReplicas[]', 'readReplicas[].name',
       'readReplicas[].region', 'readReplicas[].tierPreset', 'readReplicas[].storageGb', 'readReplicas[].availabilityType',
@@ -246,7 +246,7 @@ function fullyPopulatedSource(): EnvironmentRecordsSource {
         id: '66666666-6666-4666-8666-666666666666', resourceType: 'job', name: 'migrate', computeDriver: 'cloud_run', status: 'pending',
         spec: {
           externalDatabaseIds: [], name: 'migrate', computeDriver: 'cloud_run', command: ['npm'], args: ['run', 'migrate'],
-          schedule: '0 * * * *', cpuPreset: '1', memoryPreset: '512Mi', env, maxRetries: 1, taskTimeoutSeconds: 600, ...junk,
+          schedule: '0 * * * *', timeZone: 'Europe/Berlin', cpuPreset: '1', memoryPreset: '512Mi', env, maxRetries: 1, taskTimeoutSeconds: 600, ...junk,
         },
         appliedSpec: null, adoption: null,
         deploymentSource: { sourceType: 'image_digest', image: 'europe-west1-docker.pkg.dev/p/r/i@sha256:abc', ...junk },
@@ -363,6 +363,9 @@ describe('the records copy format', () => {
       6: '8265874a8b5364cae8e1a21beddf1dc6da563de76eead4ea14db679dc8c0b044',
       // A MySQL database's version (`mysqlVersion`).
       7: '629bf2a6a6b47e548c644975012a901af9c13440f0cb01d795abc5deac0c00cd',
+      // A Job schedule's time zone (`timeZone`). Version 8 also brings the large and xlarge database
+      // sizes and the bigger CPU and memory sizes, which an older Soldeck could not rebuild.
+      8: '6bc7ab4616142db3cbbcdbf1340c0f3ac8b07d243bfc903febb83aed8b68fec5',
     };
     const digest = createHash('sha256').update(JSON.stringify({
       fields: environmentRecordsFieldPaths(), copy: [...ALLOWED_PATHS].sort(),

@@ -137,6 +137,8 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
           ...externalWorkloadVariables(target, { id, resourceType, spec }),
           name: spec.name, cpu: spec.cpuPreset, memory: spec.memoryPreset,
           command: spec.command, args: spec.args, schedule: spec.schedule,
+          // Left out at the default (Etc/UTC), so a Job saved before time zones existed plans exactly as before.
+          ...(spec.schedule !== undefined && spec.timeZone ? { time_zone: spec.timeZone } : {}),
           // Every new field is left out at its default, so a Job that never set them plans exactly as before.
           ...(spec.env?.length ? { env: spec.env.map(({ name, value }) => ({ name, value })) } : {}),
           // Variables set outside Soldeck, passed back unchanged (outside-settings.ts). Left out when none.

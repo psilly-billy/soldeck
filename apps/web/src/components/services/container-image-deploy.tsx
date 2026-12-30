@@ -22,7 +22,8 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { GatedButton } from '@/components/ui/gated-button';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
-import { cpuPresets, memoryPresets } from '@/components/workspace/model';
+import { cpuPresets, memoryPresets, memoryPresetsFor } from '@/components/workspace/model';
+import { memoryHintForCpu, nearestMemoryPreset, pick } from '@/components/workspace/resource-form-model';
 import { CostEstimatePanel } from '@/components/workspace/cost-estimate-panel';
 import { Field, InlineAlert, Panel } from '@/components/workspace/primitives';
 import { ApiError, errorMessage, fetchJson, isOverrideCancelled, sendWithOverrides } from '@/lib/api';
@@ -362,6 +363,9 @@ export function ContainerImageDeploy({
     ? existingServiceSummary(target.name, promote)
     : newServiceSummary({ name, exposure, minInstances: sizing.minInstances, maxInstances: sizing.maxInstances, promote });
 
+  const selectedCpu = pick(sizing.cpuPreset, cpuPresets, '1');
+  const allowedMemory = memoryPresetsFor(selectedCpu);
+
   return (
     <form onSubmit={event => void start(event)} className="grid gap-6 text-sm" noValidate>
       <DeployStep number={firstStep} title="Image">
@@ -416,19 +420,19 @@ export function ContainerImageDeploy({
                 <div className="mt-3 grid items-start gap-4 sm:grid-cols-2">
                   <Field label="CPU">
                     <NativeSelect value={sizing.cpuPreset} onChange={event => {
-                      const cpuPreset = event.target.value;
+                      const cpuPreset = pick(event.target.value, cpuPresets, '1');
                       setSizing(current => ({
                         ...current, cpuPreset,
-                        memoryPreset: cpuPreset === '1' && current.memoryPreset === '4Gi' ? '2Gi' : current.memoryPreset,
+                        memoryPreset: nearestMemoryPreset(cpuPreset, pick(current.memoryPreset, memoryPresets, '512Mi')),
                       }));
                     }}>
                       {cpuPresets.map(cpu => <NativeSelectOption key={cpu} value={cpu}>{cpu} vCPU</NativeSelectOption>)}
                     </NativeSelect>
                   </Field>
-                  <Field label="Memory" hint={sizing.cpuPreset === '1' ? '4Gi needs 2 vCPU.' : undefined}>
+                  <Field label="Memory" hint={memoryHintForCpu(selectedCpu)}>
                     <NativeSelect value={sizing.memoryPreset} onChange={event => setField('memoryPreset', event.target.value)}>
                       {memoryPresets.map(memory => (
-                        <NativeSelectOption key={memory} value={memory} disabled={memory === '4Gi' && sizing.cpuPreset === '1'}>{memory}</NativeSelectOption>
+                        <NativeSelectOption key={memory} value={memory} disabled={!allowedMemory.includes(memory)}>{memory}</NativeSelectOption>
                       ))}
                     </NativeSelect>
                   </Field>

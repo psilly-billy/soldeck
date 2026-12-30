@@ -140,6 +140,7 @@ Short records of why Soldeck is built the way it is.
 | [ADR 0025](adr/0025-pubsub-topics.md) | A Pub/Sub topic is a resource of an environment that names who publishes and who receives; grants are per topic and per subscription, pushes sign in as one delivery account per environment, and delivery settings are fixed |
 | [ADR 0026](adr/0026-budget-alerts-live-in-google-cloud.md) | A budget alert is written straight to the project's billing account and read back; Soldeck changes only monthly budgets for that one project, sends only the fields its form shows, and asks the billing account for the permission |
 | [ADR 0027](adr/0027-mysql-is-a-second-engine-of-the-database-resource.md) | A database can be Cloud SQL for MySQL as well as PostgreSQL: one resource kind, the version field names the engine, the engine is fixed at creation, and PostgreSQL-only settings are refused for MySQL |
+| [ADR 0028](adr/0028-more-sizes-and-a-time-zone-for-schedules.md) | Services and jobs take 4 or 8 CPUs and up to 32 GiB, databases add large and xlarge, all still presets under one shared CPU and memory rule; a job schedule takes an optional time zone, and UTC is stored as nothing |
 
 ## Project pages
 

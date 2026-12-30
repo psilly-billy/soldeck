@@ -154,8 +154,9 @@ function summaryParts(resource: WorkspaceResource, liveDiskSizeGb: number | unde
       : ingress === 'public' ? 'All ingress' : ingress === 'private' ? 'Internal ingress' : null);
   } else if (resource.kind === 'job') {
     const schedule = specText(spec.schedule);
+    const timeZone = specText(spec.timeZone);
     add('schedule', schedule
-      ? <>Scheduled <span className="font-mono text-[11px] text-foreground/80">{schedule}</span></>
+      ? <>Scheduled <span className="font-mono text-[11px] text-foreground/80">{schedule}</span> ({timeZone && timeZone !== 'Etc/UTC' ? timeZone : 'UTC'})</>
       : 'On demand');
     add('cpu', cpu && `${cpu} vCPU`);
     add('memory', memory);

@@ -73,12 +73,15 @@ export function blueprintResourceSummary(resource: BlueprintResource, filled: Re
           ((resource.spec as { cpuAlwaysAllocated?: boolean }).cpuAlwaysAllocated === true ? ' · CPU always allocated' : ''),
       };
     }
-    case 'job':
+    case 'job': {
+      const tz = resource.spec.timeZone;
+      const zoneLabel = tz && tz !== 'Etc/UTC' ? tz : 'UTC';
       return {
         name: resource.spec.name,
         kindLabel: 'Cloud Run Job',
-        detail: resource.spec.schedule ? `Schedule: ${resource.spec.schedule} (UTC)` : 'On demand',
+        detail: resource.spec.schedule ? `Schedule: ${resource.spec.schedule} (${zoneLabel})` : 'On demand',
       };
+    }
     case 'database':
       return {
         name: resource.spec.name,

@@ -8,6 +8,7 @@ import { MAX_CONNECTIONS_RANGE, databaseEngineLabel } from '../../../../../packa
 import { databaseAvailabilityTypes } from '../../../../../packages/core/src/managed-extras';
 import { POINT_IN_TIME_RECOVERY_COST } from '../../../../../packages/core/src/gcp-prices';
 import { generateNextReplicaName } from './database-manage-model';
+import { replicaTiers } from './model';
 import { Field } from './primitives';
 import { type PresetOption, PresetSelectField, ToggleRow, MONO_INPUT } from './resource-form-controls';
 import {
@@ -353,10 +354,11 @@ export function DatabaseSettingsFields({ values, set, region, protectedEnvironme
                     <Field label="Dedicated machine size">
                       <NativeSelect
                         value={replica.tierPreset}
-                        onChange={event => updateReplica({ tierPreset: event.target.value === 'medium' ? 'medium' : 'small' })}
+                        onChange={event => updateReplica({ tierPreset: pick(event.target.value, replicaTiers, 'small') })}
                       >
-                        <NativeSelectOption value="small">small · {TIER_DETAIL.small}</NativeSelectOption>
-                        <NativeSelectOption value="medium">medium · {TIER_DETAIL.medium}</NativeSelectOption>
+                        {replicaTiers.map(tier => (
+                          <NativeSelectOption key={tier} value={tier}>{tier} · {TIER_DETAIL[tier]}</NativeSelectOption>
+                        ))}
                       </NativeSelect>
                     </Field>
                     <Field label="Storage (GB)" hint={`At least ${minReplicaStorage} GB.`}>

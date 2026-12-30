@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { cpuPresets, memoryPresets, parseServiceSpec } from '../../../packages/core/src/managed-resources';
+import { cpuMemoryProblem, cpuPresets, memoryPresets, parseServiceSpec } from '../../../packages/core/src/managed-resources';
 import type { AdoptionDependency, AdoptionLimitation, ServiceNativeIdentity } from '../../../packages/core/src/resource-adoption';
 import { adoptedServiceProviderId } from './adoption-plan';
 import { FOREIGN_INSTALL_REFUSAL, hasSoldeckOwnershipLabels } from '../../../packages/core/src/external-resources';
@@ -136,6 +136,11 @@ export function describeLiveService(identity: ServiceNativeIdentity, service: Li
   const memory = container?.resources?.limits?.memory;
   if (!cpuPresets.some(preset => preset === cpu)) block('template.containers[].resources.limits.cpu', 'The CPU limit is outside the supported presets.');
   if (!memoryPresets.some(preset => preset === memory)) block('template.containers[].resources.limits.memory', 'The memory limit is outside the supported presets.');
+  const cpuPreset = cpuPresets.find(preset => preset === cpu);
+  const memoryPreset = memoryPresets.find(preset => preset === memory);
+  // Named on its own, so the refusal says which size to choose rather than that the settings are unsupported.
+  const sizeProblem = cpuPreset && memoryPreset ? cpuMemoryProblem(cpuPreset, memoryPreset) : null;
+  if (sizeProblem) block('template.containers[].resources.limits', sizeProblem);
   const ingress = {
     INGRESS_TRAFFIC_ALL: 'public',
     INGRESS_TRAFFIC_INTERNAL_ONLY: 'private',

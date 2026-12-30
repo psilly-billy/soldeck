@@ -24,6 +24,7 @@ import { workspaceHref } from '@/lib/workspace-urls';
 import {
   blueprintPermissions, blueprintResourceSummary, blueprintTierIn, defaultBlueprintParams, newBlueprintRequestId,
 } from './blueprints-model';
+import { TIER_DETAIL, formatOptionList } from './resource-form-model';
 import { InlineAlert, StatusPill } from './primitives';
 import { CostEstimatePanel } from './cost-estimate-panel';
 import { BlueprintImageNote } from './blueprint-image';
@@ -411,7 +412,8 @@ export function BlueprintLaunchSheet({
                   );
                 }
                 if (param.key === 'databaseTier') {
-                  const offered = selectedTarget?.region ? databaseTiersIn(selectedTarget.region) : param.options;
+                  const regionTiers = selectedTarget?.region ? databaseTiersIn(selectedTarget.region) : param.options;
+                  const offered = param.options.filter(opt => regionTiers.includes(opt));
                   return (
                     <label key={param.key} className="grid gap-1 font-medium text-foreground">
                       <span>{param.label}</span>
@@ -420,13 +422,17 @@ export function BlueprintLaunchSheet({
                         value={params.databaseTier ?? param.default}
                         disabled={submitting || !selectedEnv}
                         className="h-8 rounded-md border border-input bg-background px-2 font-mono text-xs"
-                        onChange={event => updateParams({ databaseTier: event.target.value as 'micro' | 'small' | 'medium' })}
+                        onChange={event => updateParams({ databaseTier: event.target.value as BlueprintParams['databaseTier'] })}
                       >
-                        {param.options.map(opt => <option key={opt} value={opt} disabled={!offered.includes(opt)}>{opt}</option>)}
+                        {param.options.map(opt => (
+                          <option key={opt} value={opt} disabled={!offered.includes(opt)}>
+                            {opt} · {TIER_DETAIL[opt]}
+                          </option>
+                        ))}
                       </select>
                       {offered.length < param.options.length && (
                         <span className="text-[11px] font-normal text-muted-foreground">
-                          Cloud SQL offers only {offered.join(' and ')} in {selectedTarget?.region}.
+                          Cloud SQL offers only {formatOptionList(offered)} in {selectedTarget?.region}.
                         </span>
                       )}
                     </label>

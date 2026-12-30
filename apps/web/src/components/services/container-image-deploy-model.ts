@@ -29,6 +29,7 @@
  * "Stage image" on the Service page (on a Protected Environment it may ask "Are you sure?" first).
  */
 import type { FirstImageOutcome, RolloutReason, StructuralChangeFirstImage } from '@soldeck/core';
+import { cpuMemoryProblem, cpuPresets, memoryPresets } from '@/components/workspace/model';
 import { NEW_SERVICE_DEFAULTS } from '@/components/workspace/service-defaults';
 import { imageBaseName, imageReferenceProblem, parseImageReference, upstreamImageOf } from '@/lib/image-reference';
 import { exposureSpec, type ServiceExposure } from './service-exposure';
@@ -143,7 +144,11 @@ export function validateImageDeploy(input: {
   if (sizing.maxConcurrency.trim() !== '' && !(concurrency >= 1 && concurrency <= 1000)) return 'Enter a maximum concurrency between 1 and 1000.';
   const timeout = whole(sizing.requestTimeoutSeconds);
   if (sizing.requestTimeoutSeconds.trim() !== '' && !(timeout >= 1 && timeout <= 3600)) return 'Enter a request timeout between 1 and 3600 seconds.';
-  if (sizing.cpuPreset === '1' && sizing.memoryPreset === '4Gi') return '4Gi of memory needs 2 vCPU. Choose 2 vCPU or less memory.';
+  const cpu = cpuPresets.find(value => value === sizing.cpuPreset);
+  const memory = memoryPresets.find(value => value === sizing.memoryPreset);
+  if (!cpu || !memory) return 'Choose a supported CPU and memory combination.';
+  const sizingProblem = cpuMemoryProblem(cpu, memory);
+  if (sizingProblem) return sizingProblem;
   if (input.confirmationText !== input.confirmationName) return 'Type the confirmation exactly as shown.';
   return null;
 }
