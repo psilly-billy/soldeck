@@ -105,7 +105,7 @@ const SEGMENTS_THAT_ARE_NOT_ROW_IDS: Record<string, string> = {
   '/topics/[origin]/[id] origin': 'The word "managed": only topics Soldeck created have a page.',
 };
 
-const REMOVE_ONE_RESOURCE = '/api/environments/[id]/buckets /api/environments/[id]/databases /api/environments/[id]/jobs /api/environments/[id]/secrets /api/environments/[id]/topics';
+const REMOVE_ONE_RESOURCE = '/api/environments/[id]/buckets /api/environments/[id]/databases /api/environments/[id]/jobs /api/environments/[id]/secrets /api/environments/[id]/topics /api/environments/[id]/alerts';
 /**
  * Every decision of `PARAMETER_DECISIONS`: where the parameter is, its name, the addresses it is
  * for when not all, then its kind and its tables. Compared with the table: taking an entry out,
@@ -436,6 +436,7 @@ const REACHABLE_NON_SUCCESS: Record<string, { answer: number; why: string }> = {
   'DELETE /api/environments/[id]/jobs': { answer: 404, why: 'without `?resourceId=` it names no job to remove' },
   'DELETE /api/environments/[id]/secrets': { answer: 404, why: 'without `?resourceId=` it names no secret to remove' },
   'DELETE /api/environments/[id]/topics': { answer: 404, why: 'without `?resourceId=` it names no topic to remove' },
+  'DELETE /api/environments/[id]/alerts': { answer: 404, why: 'without `?resourceId=` it names no alert to remove' },
   'POST /api/environments/[id]/forget': { answer: 409, why: "only an Environment from another install's database can be forgotten, and the answer says how to remove this one" },
   'POST /api/environments/[id]/teardown': { answer: 409, why: 'POST /api/databases/[id]/backups, earlier in the walk, queued a backup that waits for the worker (none runs here): no teardown while it waits' },
   'PUT /api/external-resources/[id]': { answer: 403, why: 'Soldeck never reconfigures what it did not create; the answer says what can be done instead' },

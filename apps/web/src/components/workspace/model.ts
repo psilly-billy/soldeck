@@ -25,7 +25,7 @@ export { cpuMemoryProblem, cpuPresets, memoryPresets, memoryPresetsFor, type Cpu
 import { undoesOutsideChanges } from '../../../../../packages/core/src/managed-resources';
 export { bucketStorageClasses, databaseTiers, replicaTiers } from '../../../../../packages/core/src/managed-extras';
 
-export type ResourceKind = 'service' | 'job' | 'database' | 'secret' | 'bucket' | 'topic' | 'schedule';
+export type ResourceKind = 'service' | 'job' | 'database' | 'secret' | 'bucket' | 'topic' | 'alert' | 'schedule';
 /** Kinds Soldeck can create and change. A `schedule` (a Cloud Scheduler job made outside Soldeck) is only listed and deleted. */
 export type ManageableKind = Exclude<ResourceKind, 'schedule'>;
 export type ResourceOrigin = 'managed' | 'external';
@@ -40,6 +40,7 @@ export const RESOURCE_KINDS: Record<ResourceKind, {
   secret: { label: 'Secret', plural: 'Secrets', path: 'secrets', gcpName: 'Secret Manager secret', group: 'data' },
   bucket: { label: 'Bucket', plural: 'Buckets', path: 'buckets', gcpName: 'Cloud Storage bucket', group: 'data' },
   topic: { label: 'Topic', plural: 'Topics', path: 'topics', gcpName: 'Pub/Sub topic', group: 'data' },
+  alert: { label: 'Alert', plural: 'Alerts', path: 'alerts', gcpName: 'Cloud Monitoring alert', group: 'data' },
   schedule: { label: 'Schedule', plural: 'Schedules', path: 'schedules', gcpName: 'Cloud Scheduler job', group: 'workloads' },
 };
 
@@ -440,7 +441,7 @@ export interface ResourceNameLookup {
 
 /** Best-effort resource kind from plan text such as `+ Create Service web` or `- Delete Bucket 0`. */
 function kindFromPlan(planOutput: string | null): ResourceKind | null {
-  const match = planOutput?.match(/^[+~-]\s*(?:Create |Update |Delete )?(Service|Job|Database|Secret|Bucket|Topic)\b(?! Account)/im);
+  const match = planOutput?.match(/^[+~-]\s*(?:Create |Update |Delete )?(Service|Job|Database|Secret|Bucket|Topic|Alert)\b(?! Account)/im);
   return match ? (match[1].toLowerCase() as ResourceKind) : null;
 }
 

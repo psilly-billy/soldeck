@@ -43,6 +43,7 @@ const WORDS: Record<string, [string, string]> = {
   secret: ['secret', 'secrets'],
   bucket: ['bucket', 'buckets'],
   topic: ['Pub/Sub topic', 'Pub/Sub topics'],
+  alert: ['alert (Cloud Monitoring)', 'alerts (Cloud Monitoring)'],
   schedule: ['Cloud Scheduler job', 'Cloud Scheduler jobs'],
 };
 

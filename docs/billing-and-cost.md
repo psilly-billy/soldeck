@@ -20,6 +20,7 @@ The forms for a database, a service and a deploy from an image, the blueprint la
 | Job with a schedule | The Cloud Scheduler job, $0.10 a month (the first 3 in a billing account are free). |
 | Secret with a value | About $0.06 a month per version (the first 6 are free). |
 | Bucket, job without a schedule | "charged by use". |
+| Alert or uptime check | Alerts are free today. An uptime check runs about 130,000 times a month (1 million runs a month free per project, about 7 checks, then $0.30 per 1,000 runs); from September 2027 at the earliest Google plans to charge $0.35 a month for each non-uptime alert. See [Google Cloud Monitoring pricing](https://cloud.google.com/stackdriver/pricing) and [Alerts and uptime checks](alerts.md). |
 
 When you edit something, the form shows the cost now and after. The change preview lists each resource whose fixed charge changes, before and after, the environment's total before and after, and every database whose storage grows without a limit.
 

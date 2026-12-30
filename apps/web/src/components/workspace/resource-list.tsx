@@ -34,6 +34,8 @@ import { secretVariablesByWorkload, sharedSecretVariable } from '@/components/se
 import { databaseVersion, databaseVersionLabel } from '../../../../../packages/core/src/database-engines';
 import { scheduleTargetSummary } from '../../../../../packages/core/src/external-resources';
 import { topicPublishers, topicPullers, topicPushTargets } from '../../../../../packages/core/src/topics';
+import { alertSummary, alertsWatching, parseAlertSpec } from '../../../../../packages/core/src/alerts';
+import type { ManagedResource } from '@soldeck/core';
 import { errorMessage, isOverrideCancelled } from '@/lib/api';
 import { BackupConfirmDialog, backupStoppedReason } from '@/components/databases/backup-confirm';
 import { boundWorkloadLabel, type BoundWorkload } from './bound-workloads-model';
@@ -115,8 +117,21 @@ function scheduleParts(resource: WorkspaceResource): MetaPart[] {
   ];
 }
 
+function alertSummaryText(spec: Record<string, unknown>): string | null {
+  try {
+    return alertSummary(parseAlertSpec(spec));
+  } catch {
+    return null;
+  }
+}
+
 /** Kind-specific facts for the muted line under a resource name. */
-function summaryParts(resource: WorkspaceResource, liveDiskSizeGb: number | undefined, boundWorkloads: readonly BoundWorkload[]): MetaPart[] {
+function summaryParts(
+  resource: WorkspaceResource,
+  liveDiskSizeGb: number | undefined,
+  boundWorkloads: readonly BoundWorkload[],
+  managed: readonly ManagedResource[] = [],
+): MetaPart[] {
   if (resource.kind === 'schedule') return scheduleParts(resource);
   if (!resource.managed) {
     const version = resource.kind === 'database' ? specText(resource.external?.metadata?.databaseVersion) : null;
@@ -196,9 +211,17 @@ function summaryParts(resource: WorkspaceResource, liveDiskSizeGb: number | unde
     add('publishers', publishers.length > 0 && `Publishers: ${formatNames(publishers)}`);
     add('push', push.length > 0 && `Push: ${formatNames(push)}`);
     add('pullers', pullers.length > 0 && `Pull: ${formatNames(pullers)}`);
+  } else if (resource.kind === 'alert') {
+    add('alert', alertSummaryText(spec));
   } else {
     const storageClass = specText(spec.storageClass);
     add('class', storageClass && `${storageClassLabel(storageClass)} storage`);
+  }
+  if (resource.kind === 'service' || resource.kind === 'job' || resource.kind === 'database') {
+    const watching = alertsWatching(managed, resource.kind, resource.name);
+    if (watching.length > 0) {
+      add('alerts', watching.length === 1 ? `1 alert: ${watching[0]!.name}` : `${watching.length} alerts`);
+    }
   }
   // The line shows the live settings: say when newer ones wait for approval or are being applied.
   if (live && resource.pendingChange && resource.pendingChange !== 'recovery_required') {
@@ -363,7 +386,7 @@ export function ResourceRow({ resource }: { resource: WorkspaceResource }) {
   }
 
   const meta: MetaPart[] = [
-    ...summaryParts(resource, liveDatabaseStates[resource.id]?.diskSizeGb, boundWorkloads),
+    ...summaryParts(resource, liveDatabaseStates[resource.id]?.diskSizeGb, boundWorkloads, managed),
     ...(resource.region ? [{ key: 'region', node: resource.region }] : []),
     { key: 'time', node: <RelativeTime value={resource.updatedAt} prefix={isManaged ? 'Updated' : 'Synced'} /> },
   ];
@@ -390,7 +413,7 @@ export function ResourceRow({ resource }: { resource: WorkspaceResource }) {
             </div>
             <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs leading-[1.125rem] text-muted-foreground @4xl:mt-0.5">
               {meta.map((part, index) => (
-                <span key={part.key} className={cn('min-w-0', part.key === 'bound' ? 'break-words' : part.key === 'target' ? 'break-all' : 'whitespace-nowrap')}>
+                <span key={part.key} className={cn('min-w-0', part.key === 'bound' || part.key === 'alert' ? 'break-words' : part.key === 'target' ? 'break-all' : 'whitespace-nowrap')}>
                   {part.node}
                   {index < meta.length - 1 && (
                     <span aria-hidden="true" className="ml-1.5 text-muted-foreground/50">·</span>
@@ -672,6 +695,7 @@ const EMPTY_COPY: Record<ResourceKind, string> = {
   secret: 'A secret is a sensitive value given to services and jobs when they run.',
   bucket: 'A bucket stores files such as uploads and exports.',
   topic: 'A topic carries messages from services and jobs to others.',
+  alert: 'An alert watches a service, job or database and emails you when something goes wrong.',
   schedule: 'No schedule made outside Soldeck starts a job in this environment. A job you create here has its own schedule.',
 };
 
@@ -791,7 +815,7 @@ export function EnvironmentEmptyState() {
       title="Nothing here yet"
       description={(
         <>
-          Deploy a service, or add a database, bucket, secret or topic. If some already exist in this GCP project,{' '}
+          Deploy a service, or add a database, bucket, secret, topic or alert. If some already exist in this GCP project,{' '}
           <SyncLink>sync</SyncLink> to show them here.
         </>
       )}

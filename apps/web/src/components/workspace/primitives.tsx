@@ -6,7 +6,7 @@
  */
 import type { ComponentProps, ComponentType, ReactNode } from 'react';
 import {
-  ArrowUpRight, Boxes, CalendarClock, Cloud, Database, HardDrive, KeyRound, Play, RadioTower, Sun, TriangleAlert, CircleCheck, Info,
+  ArrowUpRight, Bell, Boxes, CalendarClock, Cloud, Database, HardDrive, KeyRound, Play, RadioTower, Sun, TriangleAlert, CircleCheck, Info,
   type LucideProps,
 } from 'lucide-react';
 import { cn } from 'cn';
@@ -137,7 +137,7 @@ export function OriginBadge({ origin, adopted = false, className }: { origin: Re
 }
 
 const KIND_ICON: Record<ResourceKind, ComponentType<LucideProps>> = {
-  service: Boxes, job: Play, database: Database, secret: KeyRound, bucket: HardDrive, topic: RadioTower, schedule: CalendarClock,
+  service: Boxes, job: Play, database: Database, secret: KeyRound, bucket: HardDrive, topic: RadioTower, alert: Bell, schedule: CalendarClock,
 };
 
 export function KindIcon({ kind, ...props }: { kind: ResourceKind } & LucideProps) {

@@ -326,4 +326,6 @@ export interface ServiceStructuralControls {
   dialogs?: ReactNode;
   /** Managed topics in this environment, when the workspace provider is mounted. */
   topicSpecs?: readonly { name: string; publishers?: unknown; pullers?: unknown }[];
+  /** Alerts watching this service, when the workspace provider is mounted. */
+  alertsPanel?: ReactNode;
 }

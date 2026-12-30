@@ -217,6 +217,8 @@ Open **Logs & Metrics** on the service page.
 | **Metrics** | Per revision: **Requests**, **5xx rate**, **p95 latency**, over **Last 15 minutes**, **Last hour** (default), **Last 6 hours** or **Last 24 hours**. Missing samples show as `No data`, not zero. | Cloud Monitoring API, `monitoring.timeSeries.list` |
 | **Logs** | Cloud Logging entries by **Revision**, **Time window** (15 minutes to 24 hours) and severity (**All**, **Warnings & errors**, **Errors**), with **Load older logs**. | Cloud Logging API, `logging.logEntries.list` |
 
+To get an email when a managed service stops answering, returns server errors or slows down, add an alert from the **Alerts** panel on its **Overview** tab or **New resource → Alert**. See [Alerts and uptime checks](alerts.md).
+
 ## Edit or delete a service
 
 - **Edit**: on a managed service, open **Settings** (or the row menu in **Resources**) and choose **Edit configuration** (needs `run.services.update`). Saving prepares a change preview. It names every variable it adds, changes or removes, and anything changed outside Soldeck it would undo. Whether it waits for you depends on the environment; see [Safety and permissions](safety-and-permissions.md).
@@ -254,6 +256,7 @@ See [Settings changes and traffic](service-operations.md#settings-changes-and-tr
 
 - [Deploys from GitHub](github-deploys.md): build a branch and deploy it.
 - [Jobs and schedules](jobs-and-schedules.md): Cloud Run jobs.
+- [Alerts and uptime checks](alerts.md): uptime, error rate and latency email alerts for managed services.
 - [Choose an image to deploy](images-and-registries.md): image names and registries.
 - [Image cleanup](image-cleanup.md): old images and revisions.
 - [Services and jobs: identities, recovery and traffic](service-operations.md): service accounts, rollout recovery, health checks.

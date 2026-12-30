@@ -50,6 +50,8 @@ The **Executions** tab lists executions with status (**Succeeded**, **Running**,
 - Choose **Cancel** on a **Running** execution to stop it. Soldeck asks first if the job is external or the environment is Protected.
 - Choose **Logs** on an execution to read its log entries below. Filter by **All**, **Warnings+** or **Errors+**; 50 entries per page with **Load more logs**, up to 7 days back. Needs `logging.logEntries.list`.
 
+To get an email when a managed job's run fails, add an alert from the **Alerts** panel on its **Overview** tab or **New resource → Alert**. See [Alerts and uptime checks](alerts.md).
+
 ## Adding and managing a schedule
 
 1. Edit the job, enter a five-field cron expression in **Schedule** (for example `0 2 * * *` for 02:00 every day), and choose a **Time zone** (defaults to **UTC**, or any IANA time zone such as `Europe/Bucharest` or `America/New_York`).
@@ -148,4 +150,5 @@ Soldeck changes only the environment variables it set on a job: the ones listed 
 - [Services](services.md): image forms and bindings work the same way.
 - [Deploys from GitHub](github-deploys.md): builds.
 - [Secrets](secrets.md), [Databases](databases.md), [Buckets](buckets.md): what you can bind.
+- [Alerts and uptime checks](alerts.md): email alerts when a managed job run fails.
 - [Existing resources](existing-resources.md): jobs and schedules you made elsewhere.

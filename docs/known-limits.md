@@ -12,7 +12,7 @@ Check what Soldeck does not do today, so you can decide whether it fits before y
 ## Scope
 
 - **Google Cloud only.** Soldeck does not manage other clouds.
-- **A short list of resource kinds.** Soldeck creates and changes Cloud Run services, Cloud Run jobs (with an optional schedule), Cloud SQL databases and read replicas, Secret Manager secrets, Cloud Storage buckets and Pub/Sub topics (with push and pull subscriptions). It also creates the service accounts, private network and private DNS zone those resources need, and one HTTPS load balancer per environment when a service there has a domain. A deploy from GitHub creates an image repository and builds. A direct domain mapping creates a domain mapping, and the **Access & setup** tab can create a service account. It creates no virtual machines, no Kubernetes clusters, no other load balancers, and no queues (Cloud Tasks).
+- **A short list of resource kinds.** Soldeck creates and changes Cloud Run services, Cloud Run jobs (with an optional schedule), Cloud SQL databases and read replicas, Secret Manager secrets, Cloud Storage buckets, Pub/Sub topics (with push and pull subscriptions) and Cloud Monitoring alerts (with uptime checks and email channels). It also creates the service accounts, private network and private DNS zone those resources need, and one HTTPS load balancer per environment when a service there has a domain. A deploy from GitHub creates an image repository and builds. A direct domain mapping creates a domain mapping, and the **Access & setup** tab can create a service account. It creates no virtual machines, no Kubernetes clusters, no other load balancers, and no queues (Cloud Tasks).
 - **Other resources are read-only.** The [project map](project-map.md) shows networks, load balancers, virtual machines, GKE clusters and DNS, but you cannot change them in Soldeck.
 - **The settings of existing resources cannot be edited.** Soldeck lists external resources (ones found in your project that Soldeck did not create). It can run day-to-day actions on them, such as moving traffic, running a job, adding a secret version or taking a database backup. It can also delete them after you confirm. It does not edit their configuration, such as CPU, memory or size. See [Existing resources](existing-resources.md).
 - **Cloud Scheduler jobs you made elsewhere** can be listed and deleted, not created or changed. A schedule that belongs to a job is part of that job.
@@ -165,6 +165,15 @@ See [Custom domains](services.md#custom-domains).
 - **No queues (Cloud Tasks)**, and an AI agent cannot propose a topic.
 
 See [Pub/Sub topics](topics.md).
+
+## Alerts and uptime checks
+
+- **Email only.** Soldeck creates email notification channels in Google Cloud Monitoring (1 to 5 addresses per alert). No SMS, chat or webhook channels.
+- **Fixed conditions only.** No custom metric queries, MQL, PromQL or log-based alerts.
+- **Services, jobs and databases only.** No alerts on secrets, buckets or topics, and no alerts on external or adopted resources.
+- **Only alerts Soldeck created.** Existing Cloud Monitoring alert policies and uptime checks are not listed or adoptable, and an AI agent cannot propose an alert.
+
+See [Alerts and uptime checks](alerts.md).
 
 ## AI agents (experimental)
 

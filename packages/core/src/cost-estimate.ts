@@ -10,6 +10,7 @@ import {
 } from './gcp-prices';
 import type { databaseTiers } from './managed-extras';
 import { PRIVATE_DNS_ZONE_MONTHLY_USD, serviceCallsArePrivate } from './private-service-calls';
+import { ALERT_COST_NOTE } from './alerts';
 
 export { GCP_PRICES_AS_OF, POINT_IN_TIME_RECOVERY_COST } from './gcp-prices';
 
@@ -31,7 +32,7 @@ export const DATABASE_MACHINES = {
   xlarge: { machineType: 'db-custom-8-30720', vcpu: 8, memoryGib: 30, label: '8 vCPU, 30 GB memory' },
 } as const satisfies Record<typeof databaseTiers[number], { machineType: string; label: string; vcpu?: number; memoryGib?: number }>;
 
-export type CostedResourceType = 'service' | 'job' | 'database' | 'secret' | 'bucket' | 'topic';
+export type CostedResourceType = 'service' | 'job' | 'database' | 'secret' | 'bucket' | 'topic' | 'alert';
 
 export interface CostLine {
   label: string;
@@ -297,6 +298,9 @@ export function estimateResourceCost(resource: CostedResource, region: string): 
       };
     case 'topic':
       return { resourceType: 'topic', name: String(spec.name ?? ''), monthlyUsd: 0, lines: [], byUse: TOPIC_BY_USE };
+    case 'alert':
+      // Nothing fixed today (alerts.ts): its uptime check, if any, is charged by use past a free allowance.
+      return { resourceType: 'alert', name: String(spec.name ?? ''), monthlyUsd: 0, lines: [], byUse: ALERT_COST_NOTE };
   }
 }
 
@@ -369,7 +373,7 @@ export interface CostedPlannedResource extends CostedResource {
 }
 
 const KIND_LABEL: Record<CostedResourceType, string> = {
-  service: 'Service', job: 'Job', database: 'Database', secret: 'Secret', bucket: 'Bucket', topic: 'Topic',
+  service: 'Service', job: 'Job', database: 'Database', secret: 'Secret', bucket: 'Bucket', topic: 'Topic', alert: 'Alert',
 };
 
 function sameCost(a: ResourceCost, b: ResourceCost): boolean {
@@ -579,6 +583,7 @@ export function estimateScannedCost(resource: ScannedCostInput): ScannedCost {
     case 'bucket':
     case 'secret':
     case 'topic':
+    case 'alert':
       return {};
   }
 }

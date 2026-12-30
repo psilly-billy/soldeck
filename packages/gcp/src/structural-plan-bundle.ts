@@ -33,14 +33,16 @@ import {
 export const lockFile = '.terraform.lock.hcl';
 /** The module's Pub/Sub topics (infra/opentofu/serverless-core/pubsub.tf). */
 export const pubsubFile = 'pubsub.tf';
+/** The module's alerts (infra/opentofu/serverless-core/monitoring.tf). */
+export const monitoringFile = 'monitoring.tf';
 /** The module's files: copied into every working folder and saved in every plan bundle. */
-export const moduleFiles = ['versions.tf', 'variables.tf', 'main.tf', 'outputs.tf', pubsubFile, lockFile] as const;
+export const moduleFiles = ['versions.tf', 'variables.tf', 'main.tf', 'outputs.tf', pubsubFile, monitoringFile, lockFile] as const;
 /**
  * Module files a saved bundle may lack: a bundle saved by an older Soldeck has no lock file of its
- * own, and none of the topics file. Such a bundle is the whole module as it was then (its main.tf
- * and variables.tf never refer to topics), so it applies as it was planned.
+ * own, and none of the topics or alerts file. Such a bundle is the whole module as it was then (its
+ * main.tf and variables.tf never refer to topics or alerts), so it applies as it was planned.
  */
-const optionalBundleFiles: readonly string[] = [lockFile, pubsubFile];
+const optionalBundleFiles: readonly string[] = [lockFile, pubsubFile, monitoringFile];
 export const planFile = 'approved.tfplan';
 export const varsFile = 'terraform.tfvars.json';
 export const approvedVarsFile = 'approved.tfvars.json';

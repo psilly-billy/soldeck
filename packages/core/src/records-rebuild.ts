@@ -171,6 +171,8 @@ const STATE_BLOCKS: Record<string, { type: string; kind: string; recordType: str
   'google_secret_manager_secret.secrets': { type: 'google_secret_manager_secret', kind: 'secret', recordType: 'secret' },
   'google_storage_bucket.buckets': { type: 'google_storage_bucket', kind: 'Cloud Storage bucket', recordType: 'bucket' },
   'google_pubsub_topic.topics': { type: 'google_pubsub_topic', kind: 'Pub/Sub topic', recordType: 'topic' },
+  'google_monitoring_alert_policy.alerts': { type: 'google_monitoring_alert_policy', kind: 'Cloud Monitoring alert policy', recordType: 'alert' },
+  'google_monitoring_uptime_check_config.alerts': { type: 'google_monitoring_uptime_check_config', kind: 'Cloud Monitoring uptime check', recordType: 'alert' },
 };
 
 interface TofuStateResource {
@@ -210,7 +212,8 @@ export function compareStateWithRecords(
     for (const instance of resource.instances ?? []) {
       const key = typeof instance?.index_key === 'string' ? instance.index_key.toLowerCase() : '';
       const attributes = instance?.attributes ?? {};
-      const native = String(attributes.name ?? attributes.secret_id ?? key);
+      // An alert policy's and an uptime check's `name` is a path with Google's id: their display name reads better.
+      const native = String(attributes.display_name ?? attributes.name ?? attributes.secret_id ?? key);
       const [rowId, replica] = key.split('/');
       const known = applied.get(rowId ?? '');
       const knownHere = known && known.type === block.recordType && (resource.name !== 'read_replicas' ||

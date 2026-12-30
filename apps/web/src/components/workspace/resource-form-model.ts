@@ -28,7 +28,7 @@ import {
   RESOURCE_KINDS, bucketStorageClasses, cpuMemoryProblem, cpuPresets, databaseTiers, memoryPresets, memoryPresetsFor, replicaTiers,
   type CpuPreset, type ManageableKind, type MemoryPreset, type WorkspaceResource,
 } from './model';
-type ResourceKind = Exclude<ManageableKind, 'topic'>;
+type ResourceKind = Exclude<ManageableKind, 'topic' | 'alert'>;
 import { NEW_SERVICE_DEFAULTS } from './service-defaults';
 import { serviceEnvFromRows, serviceEnvProblem } from './service-env-fields';
 import { DEFAULT_EXPOSURE, exposureFromSpec, exposureSpec, type ServiceExposure } from '@/components/services/service-exposure';

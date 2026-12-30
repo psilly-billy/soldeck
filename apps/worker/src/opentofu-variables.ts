@@ -1,6 +1,6 @@
 // The OpenTofu variables of an environment, built from its planned resources.
 import {
-  databasePort, databaseVersion, engineOfDatabaseVersion, iamServiceAccountUserName, storedSecretVariables,
+  alertThreshold, databasePort, databaseVersion, engineOfDatabaseVersion, iamServiceAccountUserName, storedSecretVariables,
   type OpenTofuEnvironment, type PlannedResource,
 } from '@soldeck/core';
 import { keptEnvVariables } from './service-env';
@@ -128,6 +128,7 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
   const secrets: Record<string, unknown> = Object.create(null);
   const buckets: Record<string, unknown> = Object.create(null);
   const topics: Record<string, unknown> = Object.create(null);
+  const alerts: Record<string, unknown> = Object.create(null);
   for (const { id, resourceType, spec } of resources) {
     switch (resourceType) {
       case 'service':
@@ -236,6 +237,19 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
           ...(spec.pullers?.length ? { pullers: [...spec.pullers] } : {}),
         };
         break;
+      case 'alert': {
+        // The target by name, as Soldeck stores it; the module makes nothing for a name that is not a
+        // resource of this environment of that kind (monitoring.tf). The threshold the alert uses is
+        // sent, the condition's default included, so the module holds no defaults of its own.
+        const threshold = alertThreshold(spec);
+        alerts[id] = {
+          name: spec.name, target_type: spec.target.type, target_name: spec.target.name, condition: spec.condition,
+          ...(threshold === null ? {} : { threshold }),
+          ...(spec.path ? { path: spec.path } : {}),
+          emails: [...spec.emails],
+        };
+        break;
+      }
     }
   }
 
@@ -252,5 +266,10 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
     services, jobs, databases, secrets, buckets,
     // Left out when there are none, so an environment without topics plans exactly as before.
     ...(Object.keys(topics).length ? { topics } : {}),
+    // Likewise for alerts. The names of the environment and its application are only for their text.
+    ...(Object.keys(alerts).length ? {
+      alerts,
+      ...(target.environmentLabel ? { environment_label: { ...target.environmentLabel } } : {}),
+    } : {}),
   };
 }

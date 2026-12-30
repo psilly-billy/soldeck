@@ -67,9 +67,9 @@ export function buildResourceMap({ managed, external, changes, environmentId, ta
     changes,
     region,
   ).filter(row => row.origin === 'external' || row.managed?.appliedTopology || row.provisioned);
-  // Soldeck's own resources are listed in their own group, never in the map.
+  // Soldeck's own resources are listed in their own group, never in the map. Alerts are not drawn as nodes.
   const system = unified.filter(isSystemResource);
-  const rows = unified.filter(row => !isSystemResource(row));
+  const rows = unified.filter(row => !isSystemResource(row) && row.kind !== 'alert');
   // A schedule made outside Soldeck is listed with the workloads. What it starts is said in its
   // details, not drawn as a line: the lines here run from a workload to the data it uses.
   const nodes: MapNode[] = rows.map(row => {

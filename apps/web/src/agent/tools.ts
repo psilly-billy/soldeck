@@ -61,8 +61,9 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   {
     name: 'get_environment',
     title: 'Get one environment',
-    description: 'The services, jobs, databases, buckets and secrets Soldeck manages in one environment, with their main settings. '
-      + `Secrets by name only. Variable values only when the person allowed this key to read them. ${DATA_NOTE}`,
+    description: 'The services, jobs, databases, buckets, secrets and alerts Soldeck manages in one environment, with their main settings. '
+      + 'Secrets by name only; alerts by name and what they watch, without the addresses they email. An agent cannot propose an alert. '
+      + `Variable values only when the person allowed this key to read them. ${DATA_NOTE}`,
     inputSchema: { type: 'object', properties: { environmentId: ENVIRONMENT_ID }, required: ['environmentId'], additionalProperties: false },
     annotations: READ_ONLY,
     run: (scope, args) => getEnvironment(scope, args.environmentId),

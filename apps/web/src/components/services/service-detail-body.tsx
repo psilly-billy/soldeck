@@ -439,6 +439,8 @@ export function ServiceDetailBody({
         />
       </div>
 
+      {structural.alertsPanel}
+
       {deploymentUrl && (
         <StageServiceRevision
           url={deploymentUrl}

@@ -67,6 +67,7 @@ import { DatabaseSettingsFields } from './database-settings-fields';
 import { SecretVariableFields } from '@/components/secrets/secret-variable-fields';
 import { secretVariablesProblem } from '@/components/secrets/secret-variables-model';
 import { TopicForm } from '@/components/topics/topic-form';
+import { AlertForm } from '@/components/alerts/alert-form';
 import { topicEnvFor, topicVariableWords } from '../../../../../packages/core/src/topics';
 
 export function ResourceForm(props: {
@@ -81,11 +82,14 @@ export function ResourceForm(props: {
   if (props.state.kind === 'topic') {
     return <TopicForm {...props} />;
   }
-  return <NonTopicResourceForm {...props} state={props.state as ResourceFormState & { kind: Exclude<ResourceFormState['kind'], 'topic'> }} />;
+  if (props.state.kind === 'alert') {
+    return <AlertForm {...props} />;
+  }
+  return <NonTopicResourceForm {...props} state={props.state as ResourceFormState & { kind: Exclude<ResourceFormState['kind'], 'topic' | 'alert'> }} />;
 }
 
 function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose }: {
-  state: ResourceFormState & { kind: Exclude<ResourceFormState['kind'], 'topic'> };
+  state: ResourceFormState & { kind: Exclude<ResourceFormState['kind'], 'topic' | 'alert'> };
   submitting: boolean;
   setSubmitting: (submitting: boolean) => void;
   intro?: ReactNode;

@@ -276,6 +276,7 @@ const inputs = (): Record<string, Record<string, unknown>> => ({
   'managedExtras.upsertDatabase': { input: { name: 'walked-database' } },
   'managedExtras.upsertSecret': { input: { name: 'walked-secret' } },
   'managedExtras.upsertTopic': { input: { name: 'walked-topic' } },
+  'managedExtras.upsertAlert': { input: { name: 'walked-alert', target: { type: 'job', name: 'walked-job' }, condition: 'failed_run', emails: ['ann@example.com'] } },
   'databaseAdministration.reconcileMutation': { body: {} },
   'databaseAdministration.createUser': { body: { name: 'walked', password: 'A-walked-password-of-some-length-1!' } },
   'databaseAdministration.rotatePassword': { body: { name: 'walked', password: 'A-walked-password-of-some-length-1!' } },

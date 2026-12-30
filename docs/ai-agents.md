@@ -32,7 +32,7 @@ This guide is for connecting an AI agent to your running Soldeck. For the rules 
 - Turn an API off, or see which APIs are on.
 - Leave proposals in a Protected environment (it can only read one).
 - Make a service open to anyone without signing in (only you can choose **Public** in the form).
-- Change who may call a service, attach databases or buckets, or work with databases, buckets, jobs, secrets, IAM roles, rollbacks, teardowns, adoption, blueprints, other projects or remote access.
+- Change who may call a service, attach databases or buckets, or work with databases, buckets, jobs, secrets, topics, alerts, IAM roles, rollbacks, teardowns, adoption, blueprints, other projects or remote access.
 
 ## Before you start
 

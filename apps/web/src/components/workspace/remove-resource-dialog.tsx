@@ -20,6 +20,7 @@ import { specText } from './resource-list';
 import { useWorkspace } from './workspace-context';
 import { backupFromChoice, DatabaseBackupChoice, INITIAL_BACKUP_CHOICE, type BackupChoiceState } from './database-backup-choice';
 import { ExternalDeleteDialog } from './external-delete-dialog';
+import { alertsWatching } from '../../../../../packages/core/src/alerts';
 
 /** What disappears from GCP, in plain words. */
 const DESTROYS: Record<ResourceKind, string> = {
@@ -29,6 +30,7 @@ const DESTROYS: Record<ResourceKind, string> = {
   secret: 'its Secret Manager secret, including every version',
   bucket: 'its Cloud Storage bucket',
   topic: 'its Pub/Sub topic, its subscriptions and their permissions',
+  alert: 'its Cloud Monitoring alert policy, any uptime check and unused email notification channels',
   // Never shown: a schedule is not a Managed Resource (it goes through "Delete from Google Cloud").
   schedule: 'its Cloud Scheduler job',
 };
@@ -44,7 +46,7 @@ function RemoveForm({ resource, pending, setPending }: {
   pending: boolean;
   setPending: (pending: boolean) => void;
 }) {
-  const { askRemove, removeOptions, removeResource, protectedEnvironment, environment, target, locked, lockReason } = useWorkspace();
+  const { askRemove, removeOptions, removeResource, protectedEnvironment, environment, target, locked, lockReason, managed } = useWorkspace();
   const [typed, setTyped] = useState('');
   const [backupChoice, setBackupChoice] = useState<BackupChoiceState>(INITIAL_BACKUP_CHOICE);
   const [turnOff, setTurnOff] = useState(false);
@@ -54,6 +56,10 @@ function RemoveForm({ resource, pending, setPending }: {
   const { label } = RESOURCE_KINDS[resource.kind];
   const dataLoss = DATA_LOSS[resource.kind];
   const scheduled = resource.kind === 'job' && specText(resource.managed?.spec?.schedule) !== null;
+  const watchedByAlerts = resource.origin === 'managed'
+    && (resource.kind === 'service' || resource.kind === 'job' || resource.kind === 'database')
+    ? alertsWatching(managed ?? [], resource.kind, resource.name)
+    : [];
   const databaseBackup = resource.kind === 'database' ? backupFromChoice(backupChoice) : null;
   // Deletion protection on: one named checkbox lets Soldeck turn it off and delete in one go (the server
   // asks for it too). In a Protected environment a protected database is never deleted.
@@ -156,6 +162,16 @@ function RemoveForm({ resource, pending, setPending }: {
             </span>
           </li>
         )}
+        {watchedByAlerts.length > 0 && (
+          <li className="flex items-start gap-2" data-testid="remove-watched-alerts">
+            <span className="mt-[7px] size-1.5 shrink-0 rounded-full bg-muted-foreground/50" aria-hidden="true" />
+            <span>
+              Also removes {watchedByAlerts.length === 1 ? 'the alert' : `the ${watchedByAlerts.length} alerts`} watching this{' '}
+              {label.toLowerCase()}:{' '}
+              <span className="font-mono text-foreground">{watchedByAlerts.map(alert => alert.name).join(', ')}</span>.
+            </span>
+          </li>
+        )}
         <li className="flex items-start gap-2">
           <span className="mt-[7px] size-1.5 shrink-0 rounded-full bg-muted-foreground/50" aria-hidden="true" />
           <span>Nothing else in the project is touched.</span>
@@ -209,8 +225,8 @@ function RemoveForm({ resource, pending, setPending }: {
 export function RemoveResourceDialog() {
   const { removing: asked, askRemove, refresh, target, afterResourceRemoved } = useWorkspace();
   // An adopted Service is released first; everything else Soldeck did not create is deleted in Google Cloud.
-  // Topics are only ever managed by Soldeck.
-  const external = asked && asked.origin !== 'managed' && asked.kind !== 'topic' ? asked : null;
+  // Topics and alerts are only ever managed by Soldeck.
+  const external = asked && asked.origin !== 'managed' && asked.kind !== 'topic' && asked.kind !== 'alert' ? asked : null;
   const removing = external ? null : asked;
   const shown = useLastPresent(removing);
   const [pending, setPending] = useState(false);
@@ -226,7 +242,7 @@ export function RemoveResourceDialog() {
         </DialogContent>
       </Dialog>
       <ExternalDeleteDialog
-        target={external && external.kind !== 'topic' ? { id: external.id, kind: external.kind, name: external.name, projectId: target.projectId } : null}
+        target={external && external.kind !== 'topic' && external.kind !== 'alert' ? { id: external.id, kind: external.kind, name: external.name, projectId: target.projectId } : null}
         onClose={() => askRemove(null)}
         onAccepted={() => void refresh()}
         onFinished={operation => {

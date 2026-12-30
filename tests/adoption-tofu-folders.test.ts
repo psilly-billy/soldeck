@@ -232,7 +232,7 @@ describe('the working folder of an Environment change', () => {
     const files = mocks.asked.filter(entry => (entry.call === 'writeFile' || entry.call === 'copyFile') && entry.path.startsWith(folders[0] + sep))
       .map(entry => basename(entry.path));
     // The module is copied and the variables are written by the runner.
-    expect([...files].sort()).toEqual(['.terraform.lock.hcl', 'main.tf', 'outputs.tf', 'pubsub.tf', 'terraform.tfvars.json', 'variables.tf', 'versions.tf']);
+    expect([...files].sort()).toEqual(['.terraform.lock.hcl', 'main.tf', 'monitoring.tf', 'outputs.tf', 'pubsub.tf', 'terraform.tfvars.json', 'variables.tf', 'versions.tf']);
     expectPrivate(folders[0], files);
   });
 });

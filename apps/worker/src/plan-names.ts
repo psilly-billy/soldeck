@@ -4,6 +4,7 @@
  */
 import type { PlannedResource } from '../../../packages/core/src/managed-resources';
 import { TOPIC_PLAN_LABELS } from '../../../packages/core/src/topics';
+import { ALERT_PLAN_LABELS } from '../../../packages/core/src/alerts';
 import { PRIVATE_CALLS_PLAN_LABELS } from '../../../packages/core/src/private-service-calls';
 import type { TofuPlanView } from '@soldeck/gcp/structural-apply-recovery';
 
@@ -37,6 +38,9 @@ export const resourceLabels = new Map([
   ['google_pubsub_topic_iam_member', TOPIC_PLAN_LABELS.publisher],
   ['google_pubsub_subscription_iam_member', TOPIC_PLAN_LABELS.puller],
   ['google_service_account_iam_member', TOPIC_PLAN_LABELS.tokenCreator],
+  ['google_monitoring_alert_policy', ALERT_PLAN_LABELS.policy],
+  ['google_monitoring_uptime_check_config', ALERT_PLAN_LABELS.uptimeCheck],
+  ['google_monitoring_notification_channel', ALERT_PLAN_LABELS.channel],
 ]);
 
 /**
@@ -75,6 +79,15 @@ const NAME_ATTRIBUTE: Record<string, string> = {
 };
 
 /**
+ * An alert's policy and uptime check have no name of their own in the plan: the module writes the
+ * alert's name into their display names (infra/opentofu/serverless-core/monitoring.tf).
+ */
+const ALERT_DISPLAY_NAME: Record<string, RegExp> = {
+  google_monitoring_alert_policy: /^Soldeck alert ([a-z0-9-]+): /,
+  google_monitoring_uptime_check_config: /^Soldeck uptime check ([a-z0-9-]+) of /,
+};
+
+/**
  * Resource id to name: the resources of this plan first, then any others given (the last applied
  * ones, so a resource being deleted is still named), then the name OpenTofu has for a resource
  * that neither list holds (a Bucket being deleted, for example).
@@ -86,9 +99,18 @@ export function planNameMap(resources: readonly PlannedResource[], view?: TofuPl
   }
   for (const change of view?.resource_changes ?? []) {
     const index = (change as { index?: unknown }).index;
+    if (typeof index !== 'string' || names.has(index)) continue;
+    const values = change.change.before ?? change.change.after;
+    const alertPattern = ALERT_DISPLAY_NAME[change.type];
+    if (alertPattern) {
+      const displayName = values?.display_name;
+      const alertName = typeof displayName === 'string' ? alertPattern.exec(displayName)?.[1] : undefined;
+      if (alertName) names.set(index, alertName);
+      continue;
+    }
     const attribute = NAME_ATTRIBUTE[change.type];
-    if (typeof index !== 'string' || !attribute || names.has(index)) continue;
-    const value = (change.change.before ?? change.change.after)?.[attribute];
+    if (!attribute) continue;
+    const value = values?.[attribute];
     if (typeof value === 'string' && value) names.set(index, value.slice(value.lastIndexOf('/') + 1));
   }
   return names;

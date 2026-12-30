@@ -30,6 +30,7 @@ Soldeck creates, changes and deletes these, as your Google account:
 - Cloud Storage buckets
 - Secret Manager secrets
 - Pub/Sub topics, with publisher grants and push or pull subscriptions
+- Cloud Monitoring alerts and uptime checks for services, jobs and databases, emailed by Google
 - what those need: a service account for each service and job, the private network and private DNS zone that databases and private service calls use, the image repository and builds for deploys from GitHub, a pull-through repository for images from ghcr.io and quay.io, and for custom domains an HTTPS load balancer or a domain mapping
 - in a project: who has which role, service accounts, which APIs are on, and monthly budget alerts; also new projects and their billing link
 
@@ -68,11 +69,12 @@ Everything in this list works today. Each line links to its guide.
 
 ![A database page: instance facts, start, stop and restart, and the services connected to it](docs/images/database.png)
 
-**Buckets, secrets and topics**
+**Buckets, secrets, topics and alerts**
 
 - Creates a bucket with versioning, lifecycle rules and public access prevention. [Guide](docs/buckets.md)
 - Creates a secret, sets its value and rotates it. The value goes straight to Secret Manager; Soldeck does not keep it. [Guide](docs/secrets.md)
 - Creates a Pub/Sub topic with chosen publishers, HTTPS push delivery to services and pull subscriptions for services and jobs, setting `SOLDECK_TOPIC_<NAME>` and `SOLDECK_SUBSCRIPTION_<NAME>` automatically. [Guide](docs/topics.md)
+- Creates Cloud Monitoring alerts and uptime checks watching a service, job or database in the environment, with Google emailing 1 to 5 addresses when a rule fires. [Guide](docs/alerts.md)
 - Connects a service or job to a database, bucket or secret. Each service and job runs as its own service account, with access only to what you connected. [Guide](docs/service-operations.md)
 
 **Access, APIs and cost**

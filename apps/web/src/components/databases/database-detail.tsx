@@ -50,6 +50,7 @@ import { DatabaseMetricsPanel } from '@/components/workspace/database-metrics-pa
 import { LiveActivityBar } from '@/components/workspace/live-activity';
 import type { WorkspaceResource } from '@/components/workspace/model';
 import { InlineAlert, KindIcon } from '@/components/workspace/primitives';
+import { WatchedResourceAlertsPanel } from '@/components/alerts/watched-resource-alerts';
 import { RemoveResourceDialog } from '@/components/workspace/remove-resource-dialog';
 import { ResourceFormSheet } from '@/components/workspace/resource-form-sheet';
 import { Toaster } from '@/components/workspace/toaster';
@@ -262,7 +263,7 @@ function LiveDatabaseDetail({ resource, base, tab, setTab, settings, dangerZone,
   dangerZone: ReactNode;
   children: ReactNode;
 }) {
-  const { environment, reportDatabaseState, refresh } = useWorkspace();
+  const { environment, reportDatabaseState, refresh, managed, resources, locked, lockReason, openForm } = useWorkspace();
   const manage = useDatabaseManage(resource, tab);
   const observation = useObservation(observeUrl(resource, environment.id), {
     autoRefreshing: tab === OBSERVABILITY_TAB,
@@ -303,6 +304,20 @@ function LiveDatabaseDetail({ resource, base, tab, setTab, settings, dangerZone,
         queue={manage.queue}
         busy={manage.busy}
       />
+      {resource.origin === 'managed' && !resource.adopted && (
+        <WatchedResourceAlertsPanel
+          targetType="database"
+          targetName={resource.name}
+          managed={managed}
+          locked={locked}
+          lockReason={lockReason}
+          onAddAlert={() => openForm('alert', undefined, { initialSpec: { target: { type: 'database', name: resource.name } } })}
+          onEditAlert={alertName => {
+            const row = resources.find(item => item.kind === 'alert' && item.origin === 'managed' && item.name === alertName);
+            if (row) openForm('alert', row);
+          }}
+        />
+      )}
     </div>
   );
 
