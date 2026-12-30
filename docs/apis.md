@@ -64,6 +64,7 @@ Soldeck turned on run.googleapis.com in acme-shop-prod for this change.
 | A service or a job | `iam.googleapis.com`, `run.googleapis.com` |
 | A job with a schedule | The two above, and `cloudscheduler.googleapis.com` |
 | A service with a domain on the load balancer | The two for a service, and `compute.googleapis.com`. With a Cloud DNS zone, also `dns.googleapis.com` |
+| An Internal service with callers | The two for a service, `compute.googleapis.com`, and `dns.googleapis.com` |
 | A database | `sqladmin.googleapis.com`, `compute.googleapis.com`, `servicenetworking.googleapis.com` |
 | A secret | `secretmanager.googleapis.com` |
 | A bucket | `storage.googleapis.com` |

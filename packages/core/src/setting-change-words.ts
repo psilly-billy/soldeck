@@ -222,6 +222,9 @@ export const SETTING_WORDS = {
   address: { label: 'Address' },
   network: { label: 'Network', format: lastSegment },
   reservedRanges: { label: 'Reserved ranges' },
+  // The private DNS zone for run.app (calls to Internal services)
+  zoneVisibility: { label: 'Zone visibility' },
+  zoneNetworks: { label: 'Networks that use the zone', valuesHidden: true },
   role: { label: 'Role' },
   member: { label: 'Member' },
   // Topics and their subscriptions

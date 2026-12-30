@@ -27,6 +27,7 @@ import {
   bucketEditRisks, jobEditRisks, sameManagedSpec, type EditRisk,
 } from '../../../../../packages/core/src/managed-edits';
 import { serviceUrlEnvVarName } from '../../../../../packages/core/src/managed-resources';
+import { PRIVATE_CALLS_NOTE, serviceCallsArePrivate } from '../../../../../packages/core/src/private-service-calls';
 import { DEFAULT_SCHEDULE_TIME_ZONE, scheduleTimeZones } from '../../../../../packages/core/src/schedule-time-zones';
 import { databaseTiersIn } from '../../../../../packages/core/src/cloud-sql-tiers';
 import { useProjectAccess } from '@/components/project-access';
@@ -162,9 +163,20 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
   const callerOptions = [...callers.values()].sort((a, b) => a.name.localeCompare(b.name));
   // Allowing a service to call this one is an IAM grant on this service, as Public is.
   const callersReason = publicExposureGate(gate);
-  // Each newly chosen caller gets a new variable, so it changes too (a new revision, which the preview describes).
-  const addedCallers = values.exposure === 'internal' ? []
-    : values.invokers.filter(caller => !initialInvokers.includes(caller) && callers.get(caller)?.kind === 'service');
+  // Services that call an Internal service reach it through the environment's private network.
+  const privateCalls = kind === 'service' && serviceCallsArePrivate({
+    ingress: values.exposure === 'internal' ? 'private' : 'public',
+    invokers: values.invokers,
+  });
+  // Each newly chosen caller gets a new variable (and, for an Internal service, connects to the
+  // private network), so it changes too (a new revision, which the preview describes).
+  const addedCallers = values.invokers.filter(
+    caller => !initialInvokers.includes(caller) && callers.get(caller)?.kind === 'service',
+  );
+  // Existing callers whose private network connection changes when this service switches to or from Internal.
+  const networkChangedCallers = initialExposure !== null && (initialExposure === 'internal') !== (values.exposure === 'internal')
+    ? values.invokers.filter(caller => initialInvokers.includes(caller) && callers.get(caller)?.kind === 'service')
+    : [];
 
   // External databases on the active Cloud Target plus any retained unresolved selections.
   const [initiallyBoundExternal] = useState(values.externalDatabaseIds);
@@ -479,37 +491,41 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
                   onChange={ids => set('externalDatabaseIds', ids)}
                   disabled={submitting}
                 />
-                {values.exposure === 'internal' ? (
-                  <p className="text-xs leading-relaxed text-muted-foreground sm:col-span-2" data-testid="invokers-internal">
-                    Other services cannot call an Internal service: it accepts requests only from the project&apos;s network.
-                    Choose Authenticated to let services of this environment call it.
+                <BoundWorkloads
+                  label="Services that may call it"
+                  options={callerOptions}
+                  selected={values.invokers}
+                  onChange={names => set('invokers', names)}
+                  hint={callersReason
+                    ? <span data-testid="invokers-denied">{callersReason}</span>
+                    : <>Each one may call this service: its service account gets the Cloud Run invoker role on this service only. It finds the address in <span className="font-mono">{serviceUrlEnvVarName(values.name || 'name')}</span> and sends a Google ID token for that address.</>}
+                  empty="There are no other services in this environment yet."
+                  disabled={submitting || callersReason !== null}
+                />
+                {privateCalls && (
+                  <p className="text-xs leading-relaxed text-muted-foreground sm:col-span-2" data-testid="invokers-private-note">
+                    {PRIVATE_CALLS_NOTE}
                   </p>
-                ) : (
-                  <>
-                    <BoundWorkloads
-                      label="Services that may call it"
-                      options={callerOptions}
-                      selected={values.invokers}
-                      onChange={names => set('invokers', names)}
-                      hint={callersReason
-                        ? <span data-testid="invokers-denied">{callersReason}</span>
-                        : <>Each one may call this service: its service account gets the Cloud Run invoker role on this service only. It finds the address in <span className="font-mono">{serviceUrlEnvVarName(values.name || 'name')}</span> and sends a Google ID token for that address.</>}
-                      empty="There are no other services in this environment yet."
-                      disabled={submitting || callersReason !== null}
-                    />
-                    {addedCallers.length > 0 && (
-                      <p className="text-xs leading-relaxed text-muted-foreground sm:col-span-2" role="status" data-testid="invokers-traffic-warning">
-                        {addedCallers.map(caller => (
-                          <span key={caller} className="block">
-                            Service <span className="font-mono">{caller}</span> gets the variable{' '}
-                            <span className="font-mono">{serviceUrlEnvVarName(values.name || 'name')}</span>, so this change gives it a new
-                            revision too. Once that revision is ready it gets the traffic, like a deploy of the same image; the preview
-                            says when it stays where it is instead.
-                          </span>
-                        ))}
-                      </p>
-                    )}
-                  </>
+                )}
+                {(addedCallers.length > 0 || networkChangedCallers.length > 0) && (
+                  <p className="text-xs leading-relaxed text-muted-foreground sm:col-span-2" role="status" data-testid="invokers-traffic-warning">
+                    {addedCallers.map(caller => (
+                      <span key={caller} className="block">
+                        Service <span className="font-mono">{caller}</span> gets the variable{' '}
+                        <span className="font-mono">{serviceUrlEnvVarName(values.name || 'name')}</span>
+                        {values.exposure === 'internal' ? ' and connects to the private network' : ''}, so this change gives it a new
+                        revision too. Once that revision is ready it gets the traffic, like a deploy of the same image; the preview
+                        says when it stays where it is instead.
+                      </span>
+                    ))}
+                    {networkChangedCallers.map(caller => (
+                      <span key={caller} className="block">
+                        Service <span className="font-mono">{caller}</span>&apos;s private network connection changes, so this change gives it a new
+                        revision too. Once that revision is ready it gets the traffic, like a deploy of the same image; the preview
+                        says when it stays where it is instead.
+                      </span>
+                    ))}
+                  </p>
                 )}
                 <ServiceDomainFields
                   domains={values.domains}

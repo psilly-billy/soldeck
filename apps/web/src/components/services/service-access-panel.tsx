@@ -1,6 +1,7 @@
 'use client';
 
 import { serviceInvokers, serviceOwnUrlEnv, serviceUrlEnvVarName } from '@soldeck/core';
+import { serviceCallsArePrivate } from '../../../../../packages/core/src/private-service-calls';
 import { topicEnvFor, topicVariableWords } from '../../../../../packages/core/src/topics';
 import { Panel, StatusPill } from '@/components/workspace/primitives';
 import { EXPOSURE_REACH, exposureFromSpec } from './service-exposure';
@@ -55,7 +56,7 @@ export function ServiceAccessPanel({ origin, isAdopted, managedSpec, appliedSpec
             </p>
           </div>
         )}
-        {configuredExposure && (configuredExposure !== 'internal' || appliedCallers.length > 0) && (
+        {configuredExposure && (
           <div className="rounded-xl border border-border bg-muted/30 p-3.5" data-testid="service-callers">
             <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Services that may call it (Soldeck setting)</p>
             {callers.length > 0 && (
@@ -64,7 +65,7 @@ export function ServiceAccessPanel({ origin, isAdopted, managedSpec, appliedSpec
                 <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
                   Each one&apos;s service account has the Cloud Run invoker role on this service only. They find its address in{' '}
                   <span className="font-mono">{serviceUrlEnvVarName(serviceName)}</span> and send a Google ID token for that address.
-                  Change it in Settings.
+                  {serviceCallsArePrivate(appliedSpec) ? ' Calls travel over the environment\'s private network.' : ''} Change it in Settings.
                 </p>
               </>
             )}

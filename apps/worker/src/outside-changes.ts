@@ -253,6 +253,18 @@ const SETTINGS: Record<string, Record<string, Setting>> = {
     cloud_storage_config: { label: 'the Cloud Storage export', plural: false },
     message_transforms: { label: 'the message transforms', plural: true },
   },
+  // The private run.app zone of calls to Internal services ("Calls to Internal services" in main.tf).
+  google_dns_managed_zone: {
+    labels: { label: 'label', map: true },
+    description: { label: 'the description' },
+    private_visibility_config: { label: 'the networks that use the zone', plural: true },
+    dnssec_config: { label: 'the DNSSEC settings', plural: true },
+    cloud_logging_config: { label: 'the query logging settings', plural: true },
+  },
+  google_dns_record_set: {
+    rrdatas: { label: 'the record\'s addresses', plural: true },
+    ttl: { label: 'the time to live' },
+  },
 };
 
 /** A value as a sentence shows it, on one line (a line break set outside Soldeck never starts a line of its own). */

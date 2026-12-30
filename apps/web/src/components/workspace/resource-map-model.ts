@@ -1,5 +1,7 @@
 import type { ExternalResource, ManagedResource, StructuralChange } from '@soldeck/core';
 import { scheduleCadenceText, scheduleTargetSummary } from '../../../../../packages/core/src/external-resources';
+import { serviceInvokers } from '../../../../../packages/core/src/managed-resources';
+import { serviceCallsArePrivate } from '../../../../../packages/core/src/private-service-calls';
 import { topicPublishers, topicPullers, topicPushTargets } from '../../../../../packages/core/src/topics';
 import { makeStatus, type ResourceStatus } from '../../lib/status';
 import { unifyResources, type ResourceKind, type Tone, type WorkspaceResource } from './model';
@@ -32,6 +34,8 @@ export interface MapConnection {
   to: string;
   label: string;
   evidence: 'Applied configuration' | 'GCP discovery';
+  /** Service-to-service call routed over the environment's private network (Internal target). */
+  privateNetwork?: boolean;
 }
 
 interface ResourceMapInput {
@@ -99,8 +103,22 @@ export function buildResourceMap({ managed, external, changes, environmentId, ta
   }
 
   const connections = new Map<string, MapConnection>();
-  const connect = (from: string, to: string, label: string, evidence: MapConnection['evidence']) => {
-    if (from !== to) connections.set(JSON.stringify([from, to, label]), { from, to, label, evidence });
+  const connect = (
+    from: string,
+    to: string,
+    label: string,
+    evidence: MapConnection['evidence'],
+    options?: { privateNetwork?: boolean },
+  ) => {
+    if (from !== to) {
+      connections.set(JSON.stringify([from, to, label]), {
+        from,
+        to,
+        label,
+        evidence,
+        ...(options?.privateNetwork ? { privateNetwork: true } : {}),
+      });
+    }
   };
   const externalDatabases = new Map(rows.filter(row => row.kind === 'database' && row.origin === 'external').map(row => [row.id, row]));
   for (const row of rows) {
@@ -110,6 +128,26 @@ export function buildResourceMap({ managed, external, changes, environmentId, ta
       for (const id of strings(applied.externalDatabaseIds)) {
         const database = externalDatabases.get(id);
         if (database) connect(row.key, database.key, 'Database binding', 'Applied configuration');
+      }
+      if (row.kind === 'service') {
+        const serviceSpec = row.managed?.appliedSpec ?? applied;
+        const callers = serviceInvokers(serviceSpec);
+        if (callers.length > 0) {
+          const privateNetwork = serviceCallsArePrivate(serviceSpec);
+          const envPrefix = `${row.managed?.environmentId ?? ''}/`;
+          for (const callerName of callers) {
+            for (const workload of managedWorkloads.get(`${envPrefix}${callerName}`) ?? []) {
+              if (workload.kind !== 'service') continue;
+              connect(
+                workload.key,
+                row.key,
+                privateNetwork ? 'Calls service (private network)' : 'Calls service',
+                'Applied configuration',
+                privateNetwork ? { privateNetwork: true } : undefined,
+              );
+            }
+          }
+        }
       }
       continue;
     }

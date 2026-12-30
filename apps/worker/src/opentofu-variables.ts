@@ -97,7 +97,31 @@ export function computeDesiredRuntimeSqlBindings(environment: OpenTofuEnvironmen
   });
 }
 
-export function buildOpenTofuVariables(target: Target, resources: readonly PlannedResource[]) {
+/** The address of the environment's private network in OpenTofu's state (infra/opentofu/serverless-core/main.tf). */
+export const PRIVATE_NETWORK_ADDRESS = 'google_compute_network.private[0]';
+
+/**
+ * Whether the environment's stored state already holds its private network: the module then keeps
+ * the network and its subnet (`keep_private_network`), so a change that detaches the last workload
+ * never also deletes the subnet Cloud Run still holds an address in.
+ */
+export function privateNetworkInState(stored: ReadonlyMap<string, unknown>): boolean {
+  return stored.has(PRIVATE_NETWORK_ADDRESS);
+}
+
+/**
+ * `buildOpenTofuVariables` for every plan of one change, given the stored state read before them.
+ * `keepsNetwork` says the variables written before that read (which leave `keep_private_network`
+ * out) must be written again.
+ */
+export function variablesWithState(target: Target, stored: ReadonlyMap<string, unknown>) {
+  const keepPrivateNetwork = privateNetworkInState(stored);
+  return Object.assign((resources: readonly PlannedResource[]) => buildOpenTofuVariables(target, resources, { keepPrivateNetwork }),
+    { keepsNetwork: keepPrivateNetwork });
+}
+
+export function buildOpenTofuVariables(target: Target, resources: readonly PlannedResource[],
+  options: { keepPrivateNetwork?: boolean } = {}) {
   const services: Record<string, unknown> = Object.create(null);
   const jobs: Record<string, unknown> = Object.create(null);
   const databases: Record<string, unknown> = Object.create(null);
@@ -223,6 +247,8 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
     // Labels new and updated resources `soldeck-install=<id>`; left out, the module omits the label.
     ...(target.installId ? { install_id: target.installId } : {}),
     ...(target.protectionTier === 'protected' ? { database_deletion_protection: true } : {}),
+    // Left out when the environment has no private network, so it plans exactly as before.
+    ...(options.keepPrivateNetwork ? { keep_private_network: true } : {}),
     services, jobs, databases, secrets, buckets,
     // Left out when there are none, so an environment without topics plans exactly as before.
     ...(Object.keys(topics).length ? { topics } : {}),

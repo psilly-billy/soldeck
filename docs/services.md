@@ -75,30 +75,40 @@ You choose these when you create or edit a managed service. In the Deploy flow, 
 | **Request timeout** | Optional, `1` to `3600` seconds. | Cloud Run default |
 | **Who can reach it** | **Internal**, **Authenticated** or **Public** (below). | **Authenticated** |
 | **External databases** | Up to 16 synced external Cloud SQL databases in the project. | None |
-| **Services that may call it** | Up to 20 other services Soldeck created in the same environment. Not offered for an Internal service. | None |
+| **Services that may call it** | Up to 20 other services Soldeck created in the same environment. Works for Internal, Authenticated and Public services; not offered with **Only answer on these domains**. | None |
 | **Environment variables** | Up to 100 pairs. A name has letters, numbers and underscores and does not start with a number. `PORT` and names starting with `K_`, `CLOUD_RUN_`, `SOLDECK_` or `X_GOOGLE_` are reserved. A value is up to 32 KiB. All variables together are at most 512 KiB (a quote, backslash or line break counts as two bytes, another control character as six), so the request stays under the 1 MiB Soldeck takes. Keep a large value in a secret. | None |
 
 ### Access options (**Who can reach it**)
 
 | Option | Network | Sign-in |
 |---|---|---|
-| **Internal** | Only traffic from inside the project's network (`INGRESS_TRAFFIC_INTERNAL_ONLY`). | Not applicable. |
+| **Internal** | Only traffic from inside the project's network (`INGRESS_TRAFFIC_INTERNAL_ONLY`). | Callers need permission in IAM (Google Cloud's permission system) to invoke it, such as services chosen under **Services that may call it**. |
 | **Authenticated** (default) | Public URL (`INGRESS_TRAFFIC_ALL`, or `INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER` with **Only answer on these domains**). | Callers need permission in IAM (Google Cloud's permission system) to invoke it. |
 | **Public** | Public URL (`INGRESS_TRAFFIC_ALL`, or `INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER` with **Only answer on these domains**). | None: Soldeck grants `roles/run.invoker` to `allUsers`. Needs `run.services.setIamPolicy` and the tick **Anyone on the internet can open this service without signing in.** |
 
 ### Services that may call it
 
-You can let one service of an environment call another directly. In the called service's **Edit configuration**, choose the callers under **Services that may call it**. For each caller, Soldeck:
+You can let one service of an environment call another directly, whether the called service is **Internal**, **Authenticated** or **Public**. In the called service's **Edit configuration**, choose the callers under **Services that may call it**. For each caller, Soldeck:
 
 1. grants the caller's own service account the Cloud Run invoker role (`roles/run.invoker`) on this one service, and nothing else;
 2. sets `SOLDECK_SERVICE_URL_<NAME>` on the caller, where `<NAME>` is the called service's name in upper case with `_` for `-` (for `shop-worker`: `SOLDECK_SERVICE_URL_SHOP_WORKER`). The value is `https://<name>-<project number>.<region>.run.app`.
 
-The caller sends a Google ID token for that address in the `Authorization: Bearer <token>` header. On Cloud Run it gets one from the metadata server: `GET http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience=<the address>` with the header `Metadata-Flavor: Google`. Google's client libraries do the same.
+The caller calls that address and sends a Google ID token for it in the `Authorization: Bearer <token>` header. On Cloud Run it gets one from the metadata server: `GET http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience=<the address>` with the header `Metadata-Flavor: Google`. Google's client libraries do the same. This works the same way for an **Internal** service: nothing changes in the caller's code.
 
-- The called service must be **Authenticated** or **Public**. One Cloud Run service calls another over the internet, so an **Internal** service cannot take callers; choosing **Internal** clears the list.
-- A service set to **Only answer on these domains** cannot take callers either, because callers use its `run.app` address.
+When the called service is **Internal**:
+
+- Soldeck connects each caller to the environment's private network (creating the private network if the environment has none yet), with Private Google Access turned on for its subnet, and creates a private Cloud DNS zone for `run.app` attached to that network. That routes the caller's request to the `run.app` address inside Google's network so the **Internal** service accepts it.
+- The private DNS zone costs about $0.20 a month (one per environment that uses it), and needs the Cloud DNS API (`dns.googleapis.com`), which Soldeck turns on when you apply the change (along with the Compute Engine API if the environment has no private network yet).
+- A caller connected to that network reaches every `run.app` address through Google's private route. Its other internet traffic is unchanged.
+- Adding or removing a caller on an **Internal** service, or switching a service with callers to or from **Internal**, changes the caller's network connection and gives the caller a new revision.
+- When the last caller goes, the private DNS zone and its records go with it. The private network and its subnet stay, at no cost, until the environment is torn down: Cloud Run keeps a detached service's address in the subnet for an hour or two, so Google refuses to delete the subnet right away.
+
+Other rules:
+
+- A service set to **Only answer on these domains** cannot take callers, because callers use its `run.app` address.
+- Only services Soldeck created in the same environment can be chosen: jobs, adopted or existing services, and services in another environment cannot be chosen.
 - Choosing callers needs `run.services.setIamPolicy`, like **Public**.
-- Adding a caller gives it a new variable, so the caller gets a new revision. It gets the caller's traffic once ready, like any settings change; the form and the preview say so.
+- Adding a caller gives it a new variable (and, for an **Internal** service, connects it to the private network), so the caller gets a new revision. It gets the caller's traffic once ready, like any settings change; the form and the preview say so.
 - The preview names each permission ("Create Permission to call (Cloud Run invoker) Service shop-worker for Service shop-api") and the variable the caller gets or loses. Removing a caller removes both.
 - When a caller is deleted, its preview names the permission that goes with it, and Soldeck takes its name off every list in the environment. A new service with the same name gets nothing until you choose it again.
 - The service page lists callers under **Access & networking**; a caller in a change not yet applied is shown as pending.

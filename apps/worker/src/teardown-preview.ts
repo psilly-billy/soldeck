@@ -44,6 +44,7 @@ const SUPPORTING_NOUNS: Record<string, string> = {
   google_compute_global_forwarding_rule: 'load balancer piece',
   google_compute_managed_ssl_certificate: 'HTTPS certificate',
   google_dns_record_set: 'DNS record',
+  google_dns_managed_zone: 'private DNS zone',
   google_pubsub_topic_iam_member: 'access grant',
   google_pubsub_subscription_iam_member: 'access grant',
   google_service_account_iam_member: 'access grant',
@@ -53,6 +54,7 @@ const SUPPORTING_NOUNS: Record<string, string> = {
 function supportingNoun(change: PlannedChange): string {
   if (change.type === 'google_compute_global_address' && change.name === 'lb') return 'load balancer address';
   if (change.type === 'google_cloud_run_v2_service_iam_member' && change.name === 'public_invoker') return 'public access setting';
+  if (change.type === 'google_dns_record_set' && change.name !== 'lb') return 'private DNS record';
   return SUPPORTING_NOUNS[change.type] ?? 'other piece';
 }
 

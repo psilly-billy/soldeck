@@ -1762,7 +1762,7 @@ run "no_project_read_without_invokers" {
   }
 }
 
-run "reject_invokers_on_internal_service" {
+run "invokers_on_internal_service_are_accepted" {
   command = plan
 
   variables {
@@ -1774,7 +1774,10 @@ run "reject_invokers_on_internal_service" {
     }
   }
 
-  expect_failures = [var.services]
+  assert {
+    condition     = toset(keys(google_cloud_run_v2_service_iam_member.service_invoker)) == toset(["worker/service/api"])
+    error_message = "An Internal service may have callers; private_service_calls.tftest.hcl checks how they reach it."
+  }
 }
 
 run "reject_service_invoking_itself" {

@@ -1,13 +1,15 @@
 /**
  * Approximate monthly cost of what Soldeck creates, from the bundled price table (gcp-prices.ts).
  * Only fixed charges get a number: a Cloud SQL instance and its disk, Cloud Run minimum instances
- * kept warm (or kept running, with CPU always allocated), a Cloud Scheduler job, a stored secret version. Everything else is "charged by use".
+ * kept warm (or kept running, with CPU always allocated), a Cloud Scheduler job, a stored secret version, the load balancer
+ * of domains and the private DNS zone of calls to Internal services. Everything else is "charged by use".
  * It is an estimate for deciding, not a bill: see docs/adr/0011.
  */
 import {
   GCP_PRICES_AS_OF, GLOBAL_PRICES, HOURS_PER_MONTH, POINT_IN_TIME_RECOVERY_COST, regionPrices, type RegionPrices,
 } from './gcp-prices';
 import type { databaseTiers } from './managed-extras';
+import { PRIVATE_DNS_ZONE_MONTHLY_USD, serviceCallsArePrivate } from './private-service-calls';
 
 export { GCP_PRICES_AS_OF, POINT_IN_TIME_RECOVERY_COST } from './gcp-prices';
 
@@ -35,10 +37,11 @@ export interface CostLine {
   label: string;
   monthlyUsd: number;
   /**
-   * A charge several resources share (the environment's load balancer). `estimateCosts` and
-   * `describePlanCosts` count it on the first resource that has it and leave it out of the others.
+   * A charge several resources share (the environment's load balancer, its private DNS zone for
+   * run.app). `estimateCosts` and `describePlanCosts` count it on the first resource that has it and
+   * leave it out of the others.
    */
-  shared?: 'load_balancer';
+  shared?: 'load_balancer' | 'private_dns_zone';
 }
 
 export interface ResourceCost {
@@ -179,7 +182,7 @@ export const LOAD_BALANCER_BY_USE = `Data through the load balancer is charged b
  * the project shares that one charge (up to 2 environments: each has 2 rules).
  */
 function estimateService(spec: Record<string, unknown>, region: string): ResourceCost | UnpricedResource {
-  const cost = estimateServiceAlone(spec, region);
+  const cost = withPrivateDnsZone(spec, estimateServiceAlone(spec, region));
   const domains = Array.isArray(spec.domains) ? spec.domains.length : 0;
   if (!domains || isUnpriced(cost)) return cost;
   const monthlyUsd = round2(GLOBAL_PRICES.loadBalancerFirstRulesHour * HOURS_PER_MONTH);
@@ -189,6 +192,21 @@ function estimateService(spec: Record<string, unknown>, region: string): Resourc
       label: 'HTTPS load balancer for domains (one charge for the project, shared by all its domains)', monthlyUsd, shared: 'load_balancer',
     }],
     byUse: `${cost.byUse} ${LOAD_BALANCER_BY_USE}`,
+  };
+}
+
+/**
+ * An Internal service with callers adds the environment's private DNS zone for run.app
+ * (private-service-calls.ts), one zone however many Internal services have callers.
+ */
+function withPrivateDnsZone(spec: Record<string, unknown>, cost: ResourceCost | UnpricedResource): ResourceCost | UnpricedResource {
+  if (!serviceCallsArePrivate(spec) || isUnpriced(cost)) return cost;
+  const monthlyUsd = PRIVATE_DNS_ZONE_MONTHLY_USD;
+  return {
+    ...cost, monthlyUsd: round2(cost.monthlyUsd + monthlyUsd),
+    lines: [...cost.lines, {
+      label: 'Private DNS zone for calls to Internal services (one for the environment)', monthlyUsd, shared: 'private_dns_zone',
+    }],
   };
 }
 
@@ -398,14 +416,31 @@ export function describePlanCosts(
     }
     return atLive;
   });
+  // The private DNS zone is the environment's, not the Internal service's that happens to carry it:
+  // it gets its own line, named for itself, so a service with no fixed charge does not read as costing it.
+  const ZONE = 'private_dns_zone';
   const estimated = (resources: readonly CostedPlannedResource[]) => {
     const costs = countSharedOnce(resources.map(resource => estimateResourceCost(resource, region)));
-    return new Map(resources.map((resource, index) => [resource.id, costs[index]]));
+    const entries = new Map<string, ResourceCost | UnpricedResource>();
+    resources.forEach((resource, index) => {
+      const cost = costs[index];
+      const zone = isUnpriced(cost) ? undefined : cost.lines.find(line => line.shared === ZONE);
+      if (isUnpriced(cost) || !zone) {
+        entries.set(resource.id, cost);
+        return;
+      }
+      const lines = cost.lines.filter(line => line !== zone);
+      entries.set(resource.id, { ...cost, lines, monthlyUsd: round2(lines.reduce((sum, line) => sum + line.monthlyUsd, 0)) });
+      entries.set(ZONE, { resourceType: cost.resourceType, name: '', monthlyUsd: zone.monthlyUsd, lines: [zone], byUse: '' });
+    });
+    return entries;
   };
   const previous = estimated(beforeAtLiveSize);
   const next = estimated(after);
   const lines: string[] = [...grown];
-  const label = (cost: ResourceCost | UnpricedResource) => `${KIND_LABEL[cost.resourceType]} ${cost.name}`;
+  const label = (cost: ResourceCost | UnpricedResource) =>
+    !isUnpriced(cost) && cost.lines[0]?.shared === ZONE ? 'Private DNS zone for calls to Internal services'
+      : `${KIND_LABEL[cost.resourceType]} ${cost.name}`;
   for (const [id, cost] of next) {
     const was = previous.get(id);
     if (isUnpriced(cost)) {

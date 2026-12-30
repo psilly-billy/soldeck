@@ -30,7 +30,7 @@ Soldeck creates, changes and deletes these, as your Google account:
 - Cloud Storage buckets
 - Secret Manager secrets
 - Pub/Sub topics, with publisher grants and push or pull subscriptions
-- what those need: a service account for each service and job, the private network a database uses, the image repository and builds for deploys from GitHub, a pull-through repository for images from ghcr.io and quay.io, and for custom domains an HTTPS load balancer or a domain mapping
+- what those need: a service account for each service and job, the private network and private DNS zone that databases and private service calls use, the image repository and builds for deploys from GitHub, a pull-through repository for images from ghcr.io and quay.io, and for custom domains an HTTPS load balancer or a domain mapping
 - in a project: who has which role, service accounts, which APIs are on, and monthly budget alerts; also new projects and their billing link
 
 Soldeck does not manage virtual machines, GKE clusters, load balancers and DNS beyond what a service's own domains need, queues (Cloud Tasks), SQL Server databases, or anything outside Google Cloud. The project map shows networks, load balancers, virtual machines, GKE clusters and DNS, read-only. Resources in your projects that Soldeck did not create are listed: you can run day-to-day actions on them or delete them, but not change their settings. See [Known limits](docs/known-limits.md).
