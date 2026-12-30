@@ -1,6 +1,6 @@
 # Soldeck
 
-Soldeck is a control panel for your own Google Cloud projects, for one person on their own computer. It runs there and acts as your own Google account. From one screen you deploy and look after Cloud Run services and jobs, PostgreSQL databases, storage buckets and secrets.
+Soldeck is a control panel for your own Google Cloud projects, for one person on their own computer. It runs there and acts as your own Google account. From one screen you deploy and look after Cloud Run services and jobs, PostgreSQL and MySQL databases, storage buckets and secrets.
 
 ![One environment in Soldeck: its services, job, database, bucket and secrets](docs/images/overview.png)
 
@@ -14,7 +14,7 @@ Why it exists, in the author's words: [Why I built Soldeck](https://psilly-billy
 
 ## Is Soldeck for you?
 
-- **Good fit:** one person running Cloud Run services and jobs, PostgreSQL on Cloud SQL, buckets and secrets in their own Google Cloud, who wants a plain-words preview and an approximate monthly price before every change, with no platform fee and nobody else holding their credentials.
+- **Good fit:** one person running Cloud Run services and jobs, PostgreSQL and MySQL on Cloud SQL, buckets and secrets in their own Google Cloud, who wants a plain-words preview and an approximate monthly price before every change, with no platform fee and nobody else holding their credentials.
 - **Use something else if:**
   - you work in a team (Soldeck has no user accounts, no roles of its own and no second-person approval);
   - anything must deploy while your computer is off (Soldeck runs only on your computer);
@@ -26,14 +26,14 @@ Why it exists, in the author's words: [Why I built Soldeck](https://psilly-billy
 Soldeck creates, changes and deletes these, as your Google account:
 
 - Cloud Run services and jobs, with an optional schedule for a job
-- Cloud SQL for PostgreSQL instances and read replicas, with their users and logical databases
+- Cloud SQL for PostgreSQL and MySQL instances and read replicas, with their users and logical databases
 - Cloud Storage buckets
 - Secret Manager secrets
 - Pub/Sub topics, with publisher grants and push or pull subscriptions
-- what those need: a service account for each service and job, the private network a database uses, the image repository and builds for deploys from GitHub, a pull-through repository for images from ghcr.io and quay.io, and for custom domains an HTTPS load balancer or a domain mapping
+- what those need: a service account for each service and job, the private network and private DNS zone that databases and private service calls use, the image repository and builds for deploys from GitHub, a pull-through repository for images from ghcr.io and quay.io, and for custom domains an HTTPS load balancer or a domain mapping
 - in a project: who has which role, service accounts, which APIs are on, and monthly budget alerts; also new projects and their billing link
 
-Soldeck does not manage virtual machines, GKE clusters, load balancers and DNS beyond what a service's own domains need, queues (Cloud Tasks), MySQL or SQL Server databases, or anything outside Google Cloud. The project map shows networks, load balancers, virtual machines, GKE clusters and DNS, read-only. Resources in your projects that Soldeck did not create are listed: you can run day-to-day actions on them or delete them, but not change their settings. See [Known limits](docs/known-limits.md).
+Soldeck does not manage virtual machines, GKE clusters, load balancers and DNS beyond what a service's own domains need, queues (Cloud Tasks), SQL Server databases, or anything outside Google Cloud. The project map shows networks, load balancers, virtual machines, GKE clusters and DNS, read-only. Resources in your projects that Soldeck did not create are listed: you can run day-to-day actions on them or delete them, but not change their settings. See [Known limits](docs/known-limits.md).
 
 ## What it does
 
@@ -59,9 +59,9 @@ Everything in this list works today. Each line links to its guide.
 
 ![The Deploy page: choose a container image or a GitHub repository, then the service, then review](docs/images/deploy.png)
 
-**Databases (Cloud SQL for PostgreSQL)**
+**Databases (Cloud SQL for PostgreSQL and MySQL)**
 
-- Creates a private PostgreSQL instance, versions 13 to 18, with optional high availability and read replicas. [Guide](docs/databases.md)
+- Creates a private PostgreSQL (versions 13 to 18) or MySQL (versions 8.0 and 8.4) instance, with optional high availability and read replicas. [Guide](docs/databases.md)
 - Takes backups, restores them, clones an instance (also to a point in time), and imports or exports through a bucket. [Guide](docs/databases.md#backups-restore-clone-and-transfer)
 - Manages users and logical databases, and rotates a password. [Guide](docs/databases.md#users-logical-databases-and-password-rotation)
 - Starts, stops and restarts an instance, and shows CPU, memory, disk and connections. [Guide](docs/databases.md#metrics-and-logs)
@@ -153,7 +153,7 @@ The [documentation index](docs/README.md) has a reading path for each kind of re
 
 These are plans, not promises, and have no dates.
 
-- More database options: MySQL, and more PostgreSQL settings.
+- More database options and settings.
 - Kubernetes (GKE) clusters and workloads.
 
 The order follows what people ask for. The larger steps are on the [milestones page](https://github.com/psilly-billy/soldeck/milestones).

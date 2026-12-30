@@ -4,6 +4,7 @@ import type { OpenTofuEnvironment, OpenTofuExecutionPort, OpenTofuPlan, PlannedR
 import { fakeCreateLines, fakeKindLabel, fakeSettingLines } from './plan-setting-lines';
 import { StructuralRecoveryConflictError, serviceInvokers, serviceOwnUrlEnv } from '../managed-resources';
 import { TOPIC_PLAN_LABELS, topicEnvFor, topicPublishers, topicPullers, topicPushTargets, topicVariableWords } from '../topics';
+import { environmentHasPrivateServiceCalls, PRIVATE_CALLS_PLAN_LABELS } from '../private-service-calls';
 
 export class FakeOpenTofuExecutionAdapter implements OpenTofuExecutionPort {
   readonly plans: string[] = [];
@@ -110,6 +111,14 @@ export class FakeOpenTofuExecutionAdapter implements OpenTofuExecutionPort {
     }
     for (const grant of grantsBefore) {
       if (!grantsAfter.has(grant)) { diffSummary.toDestroy++; lines.push(`- Delete Permission to call (Cloud Run invoker) Service ${grant}`); }
+    }
+    // The private run.app zone and its records, as the real preview names them, while an Internal service has a caller.
+    const zoneBefore = environmentHasPrivateServiceCalls([...previous?.values() ?? []]);
+    const zoneAfter = environmentHasPrivateServiceCalls(resources);
+    if (zoneBefore !== zoneAfter) {
+      for (const item of Object.values(PRIVATE_CALLS_PLAN_LABELS)) {
+        if (zoneAfter) { diffSummary.toAdd++; lines.push(`+ Create ${item}`); } else { diffSummary.toDestroy++; lines.push(`- Delete ${item}`); }
+      }
     }
     // A topic's grants and subscriptions, named as the real preview names them: only for workloads that exist.
     const topicItems = (list: Iterable<PlannedResource>) => {

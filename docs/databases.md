@@ -1,6 +1,6 @@
 # Create and run databases
 
-This page helps you create a Cloud SQL for PostgreSQL database, connect services to it, and back it up, restore, clone or delete it.
+This page helps you create a Cloud SQL for PostgreSQL or MySQL database, connect services to it, and back it up, restore, clone or delete it.
 
 > **In short**
 > - Choose **New resource → Database**. The form shows about what it costs a month.
@@ -14,17 +14,35 @@ A **managed database** is a Cloud SQL instance Soldeck created. An **external da
 ## Create a database
 
 1. In an environment, choose **New resource → Database** (needs `cloudsql.instances.create`).
-2. Fill in the settings (see [Database settings](#database-settings-and-allowed-values)). The form shows an approximate monthly cost as you choose: the instance, storage, Regional HA, each read replica, and what the disk costs if it grows to its limit.
-3. Save. Soldeck creates a Cloud SQL Enterprise PostgreSQL instance on the environment's private network. The change preview names the cost again.
+2. Choose the **Engine** (**PostgreSQL** or **MySQL**) and fill in the settings (see [Database settings](#database-settings-and-allowed-values)). The form shows an approximate monthly cost as you choose: the instance, storage, Regional HA, each read replica, and what the disk costs if it grows to its limit.
+3. Save. Soldeck creates a Cloud SQL Enterprise PostgreSQL or MySQL instance on the environment's private network. The change preview names the cost again.
 
 Backups are not in the cost figure: Cloud SQL charges per GB they store, and after the first full backup each stores only what changed. The form gives the price per GB instead (about $0.08 a month in us-central1). Prices come from Google's list prices bundled with Soldeck (see [Billing and cost](billing-and-cost.md#approximate-cost-before-you-create-something)).
+
+## PostgreSQL or MySQL
+
+Soldeck manages both engines through the same **Database** resource, with the same tiers, storage limits, backups, read replicas, cost estimates and bound workloads. What differs:
+
+| | PostgreSQL | MySQL |
+|---|---|---|
+| **Versions** | `13` to `18` (default `16`). Cannot be downgraded. | `8.0` and `8.4` (default `8.4`). Cannot be downgraded. |
+| **Port** | `5432` | `3306` |
+| **Admin user** | `postgres` | None on a new database: create a **Built-in** user under **Connections → Users**, which may grant permissions. `root` exists only on instances made outside Soldeck. |
+| **IAM database user name** | Service account email without `.gserviceaccount.com` | The part of the email before `@` (up to 32 characters) |
+| **Connection limit (`max_connections`)** | `14` to `262140` | `1` to `100000` |
+| **PostgreSQL-only settings** | **Slow query logging**, **Work memory (`work_mem`)**, **Maintenance work memory (`maintenance_work_mem`)**, **Query statistics (`pg_stat_statements`)** | Not offered in Soldeck (disabled in the form; flags set in Google Cloud are kept) |
+
+- **Engine is fixed at creation.** Cloud SQL cannot switch an existing instance between engines. To move from one engine to the other, create a new database and move the data yourself.
+- **Point-in-time recovery** works the same for you on both engines (Google implements it with write-ahead log archiving on PostgreSQL and binary logging on MySQL; turning it on or off on a running database restarts it).
+- **Pricing** is the same for MySQL and PostgreSQL instances of the same size and storage.
+- **Blueprints** stay PostgreSQL.
 
 ### Safety defaults for new databases
 
 A new database starts with **Deletion protection** and **Point-in-time recovery** on, in every environment. This applies to the form, to blueprints, and to API requests that leave these settings out.
 
 - **Deletion protection**: while it is on, Google Cloud refuses to delete the database and its read replicas, whoever asks (Soldeck, the Cloud Console or gcloud). You can turn it off when you create the database.
-- **Point-in-time recovery**: lets you restore or clone the database as it was at any moment of the last few days, not only at the last daily backup. No extra monthly charge: since January 2023 Google keeps the recovery logs in Cloud Storage at no added cost; a few copies also stay on the database disk you already pay for. It needs automated backups (a new database without backups gets it off). Turning it on or off on a running database restarts it. Source: Google's [Restore an instance](https://cloud.google.com/sql/docs/postgres/backup-recovery/restore) page, "Log storage for point-in-time recovery".
+- **Point-in-time recovery**: lets you restore or clone the database as it was at any moment of the last few days, not only at the last daily backup. Google implements it with write-ahead log archiving on PostgreSQL and binary logging on MySQL. No extra monthly charge: since January 2023 Google keeps the recovery logs in Cloud Storage at no added cost; a few copies also stay on the database disk you already pay for. It needs automated backups (a new database without backups gets it off). Turning it on or off on a running database restarts it. Source: Google's [Restore an instance](https://cloud.google.com/sql/docs/postgres/backup-recovery/restore) page, "Log storage for point-in-time recovery".
 
 Saving an existing database from the form keeps the values the form shows, and an API request that leaves either setting out keeps the stored value.
 
@@ -40,10 +58,10 @@ Cloud SQL storage can grow but never shrink. Without a limit, a runaway (a log t
 
 ## Connect a service or job
 
-- **Managed database**: tick the service or job under **Bound workloads** when you create or edit the database. Soldeck connects it to the environment's private network and grants its service account `roles/cloudsql.client` (and `roles/cloudsql.instanceUser` when **IAM database authentication** is on). PostgreSQL `GRANT`s stay inside PostgreSQL.
-- **External database**: select it under **External databases** on the service or job form (up to 16). Soldeck mounts `/cloudsql` (or adds private network access) and sets `SOLDECK_EXTERNAL_DATABASES` with connection details that are not secret.
+- **Managed database**: tick the service or job under **Bound workloads** when you create or edit the database. Soldeck connects it to the environment's private network and grants its service account `roles/cloudsql.client` (and `roles/cloudsql.instanceUser` when **IAM database authentication** is on). SQL `GRANT`s stay inside PostgreSQL or MySQL.
+- **External database**: select synced PostgreSQL or MySQL instances under **External databases** on the service or job form (up to 16). Soldeck mounts `/cloudsql` (or adds private network access) and sets `SOLDECK_EXTERNAL_DATABASES` with connection details that are not secret (including the engine's port, `5432` or `3306`, and MySQL's shorter IAM user name).
 
-Open **Connections → Connect** on the database page to copy the **Cloud SQL Auth Proxy command**, **Instance connection name**, **Cloud SQL Auth Proxy URL template** and **Direct Private-VPC URL template**.
+Open **Connections → Connect** on the database page to copy the **Cloud SQL Auth Proxy command**, **Instance connection name**, **Cloud SQL Auth Proxy URL template** (`postgresql://` on port `5432` or `mysql://` on port `3306`) and **Direct Private-VPC URL template**.
 
 ## Start, stop, restart and fail over
 
@@ -55,10 +73,14 @@ On **Overview** under **Instance**, choose **Start**, **Stop**, **Restart** or *
 
 ## Users, logical databases and password rotation
 
-- **Logical databases** (**Connections → Databases**): create or delete PostgreSQL databases inside the instance.
+- **Logical databases** (**Connections → Databases**): create or delete databases inside the instance.
+  - On PostgreSQL, optional **Charset** (`UTF8`, `SQL_ASCII`, `LATIN1`) and **Collation** follow Cloud SQL's `template1`.
+  - On MySQL, optional **Character set** (`utf8mb4`, `utf8mb3`, `latin1`, `ascii`) and **Collation** (such as `utf8mb4_0900_ai_ci`) default to the server default (`utf8mb4`) when left empty.
+  - Built-in system databases (`postgres`, `template0`, `template1` on PostgreSQL; `mysql`, `sys`, `information_schema`, `performance_schema` on MySQL) cannot be deleted from the list.
 - **Users** (**Connections → Users**): choose **Create user**.
-  - A **Built-in** user takes a password of 8 to 1024 characters, or leave it blank and pick a managed secret in the same environment so Soldeck makes and stores the password.
-  - With **IAM database authentication** on, you can also create an **IAM user** or an **IAM service account**.
+  - A **Built-in** user takes a password of 8 to 1024 characters, or leave it blank and pick a managed secret in the same environment so Soldeck makes and stores the password. MySQL user names are up to 32 characters.
+  - With **IAM database authentication** on, you can also create an **IAM user** or an **IAM service account**. Enter the full email address; on MySQL, Cloud SQL signs IAM users in by the part before `@` (up to 32 characters). Choose **SQL GRANTs** on an IAM user to copy engine-specific `GRANT` statements to run as `postgres` (PostgreSQL) or `root` (MySQL).
+  - Built-in admin and system users (`postgres`, `pg_*` on PostgreSQL; `root`, `mysql.*` on MySQL) are protected from deletion in the list.
   - On a Protected environment, creating a built-in user or deleting a user or database asks for the environment name.
 - **Password rotation**:
   1. Choose **Rotate password** on a built-in user and give a new password or a managed secret.
@@ -82,7 +104,7 @@ A point-in-time clone needs point-in-time recovery on and a UTC time written lik
 
 A read replica is a read-only copy that stays in sync with the primary. Edit the database (**Settings → Edit configuration**), expand **Read replicas** and choose **Add read replica**.
 
-- Needs automated backups and point-in-time recovery on the primary, a `small` or `medium` size, storage at least as large as the primary, and private networking.
+- Needs automated backups and point-in-time recovery on the primary, a dedicated size (`small`, `medium`, `large` or `xlarge`), storage at least as large as the primary, and private networking.
 - You can pick another region and **Zonal (default)** or **Regional HA**. Region cannot be changed and storage cannot shrink after creation.
 - **Connections → Replicas** shows read-only connection templates. For an external replica, **Promote replica to standalone** makes it a writable instance (not offered for Soldeck's replicas). See [Database replicas](database-replicas.md).
 
@@ -115,11 +137,12 @@ Tearing down the environment asks the same tick for each protected database (see
 | Setting | Allowed values | Default |
 |---|---|---|
 | **Name** | 1 to 48 lower-case letters, numbers or hyphens; starts with a letter, ends with a letter or number. Cannot be changed later. | Required |
-| **PostgreSQL version** | `PostgreSQL 13` to `PostgreSQL 18`. Cannot be downgraded. | `PostgreSQL 16` |
-| **Machine size** | `micro` (`db-f1-micro`, shared vCPU), `small` (`db-custom-1-3840`, 1 vCPU, 3.75 GB), `medium` (`db-custom-2-7680`, 2 vCPU, 7.5 GB). No `micro` in asia-southeast4 or us-west8: refused there before anything is created. | `micro` (`small` where micro is not offered) |
+| **Engine** | **PostgreSQL** or **MySQL**. Cannot be changed after creation. | **PostgreSQL** |
+| **PostgreSQL version / MySQL version** | `PostgreSQL 13` to `PostgreSQL 18`, or `MySQL 8.0` and `MySQL 8.4`. Cannot be downgraded. | `PostgreSQL 16` / `MySQL 8.4` |
+| **Machine size** | `micro` (`db-f1-micro`, shared vCPU), `small` (`db-custom-1-3840`, 1 vCPU, 3.75 GB), `medium` (`db-custom-2-7680`, 2 vCPU, 7.5 GB), `large` (`db-custom-4-15360`, 4 vCPU, 15 GB), `xlarge` (`db-custom-8-30720`, 8 vCPU, 30 GB). No `micro` in asia-southeast4 or us-west8: refused there before anything is created. | `micro` (`small` where micro is not offered) |
 | **Storage (GB)** | `10` to `65536`. Cannot be reduced. | `10` |
 | **Networking** | Always **Private** (no public IP; encrypted connections only, `ENCRYPTED_ONLY`). | **Private** |
-| **Deployment** | **Zonal (single zone)** or **Regional HA (multi-zone)**. Regional HA needs `small` or `medium`, automated backups and point-in-time recovery. | **Zonal (single zone)** |
+| **Deployment** | **Zonal (single zone)** or **Regional HA (multi-zone)**. Regional HA needs a dedicated size (`small`, `medium`, `large` or `xlarge`), automated backups and point-in-time recovery. | **Zonal (single zone)** |
 | **Preferred zone** | Optional zone in the project's default region. | **Automatic (Google chooses)** |
 | **Automated daily backups** | On or off. Needed for Regional HA and read replicas. | On |
 | **Backup window (UTC)** | `HH:MM` UTC. | `03:00` |
@@ -129,7 +152,7 @@ Tearing down the environment asks the same tick for each protected database (see
 | **Storage growth limit** | `0` (No limit) or current size up to `65536` GB. | Twice the storage, at least `100` GB |
 | **IAM database authentication** | On or off. Grants bound workloads `roles/cloudsql.instanceUser`. | Off |
 | **Deletion protection** | On or off on Standard environments; always on in Protected ones. | On (new databases) |
-| **Database flags** | **Maximum connections** (`14`–`262140`), **Slow query logging** (`-1`–`2147483647` ms), **Work memory (work_mem, KB)** (`64`–`2147483647`), **Maintenance work memory (maintenance_work_mem, KB)** (`1024`–`2147483647`), **Query statistics (pg_stat_statements)**. | Cloud SQL defaults |
+| **Database flags** | **Maximum connections** (`14`–`262140` on PostgreSQL, `1`–`100000` on MySQL). PostgreSQL only: **Slow query logging** (`-1`–`2147483647` ms), **Work memory (work_mem, KB)** (`64`–`2147483647`), **Maintenance work memory (maintenance_work_mem, KB)** (`1024`–`2147483647`), **Query statistics (pg_stat_statements)**. | Cloud SQL defaults |
 | **Bound workloads** | Managed services and jobs in the same environment. | None |
 
 ### The database page

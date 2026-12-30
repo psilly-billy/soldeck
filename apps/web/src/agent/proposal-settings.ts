@@ -22,6 +22,7 @@ import {
 } from '../../../../packages/core/src/managed-resources';
 import { ImageReferenceError, parseImageReference, pullThroughRegistryOfRepository } from '../../../../packages/core/src/image-reference';
 import { GCP_SERVICE_NAME_PATTERN } from '../../../../packages/core/src/apis';
+import { PRIVATE_DNS_ZONE_MONTHLY_USD, serviceCallsArePrivate } from '../../../../packages/core/src/private-service-calls';
 import { NEW_SERVICE_DEFAULTS } from '../components/workspace/service-defaults';
 
 type Spec = Record<string, unknown>;
@@ -316,6 +317,8 @@ function exposureWords(spec: Spec | null): string | null {
 }
 
 const COST_RISK = 'Can cost more.';
+const PRIVATE_CALLS_RISK = 'The services that may call it are connected to the environment\'s private network, '
+  + `which adds a private DNS zone if the environment has none (about $${PRIVATE_DNS_ZONE_MONTHLY_USD.toFixed(2)} a month).`;
 const VALUE_RISK = 'A variable value the service will use: check where it points.';
 
 /** A name that suggests a destination or a credential. */
@@ -359,8 +362,11 @@ export function proposalRows(stored: StoredProposal, serviceName: string, curren
   add('Minimum instances', current?.minInstances, proposed.minInstances, bigger('minInstances'));
   add('Maximum instances', current?.maxInstances, proposed.maxInstances, bigger('maxInstances'));
   add('Port', current?.port, proposed.port);
-  add('Who can reach it', exposureWords(current), exposureWords(proposed),
-    changed => (changed && proposed.ingress === 'public' && current?.ingress !== 'public' ? 'Reachable from the internet.' : null));
+  add('Who can reach it', exposureWords(current), exposureWords(proposed), changed => {
+    if (changed && proposed.ingress === 'public' && current?.ingress !== 'public') return 'Reachable from the internet.';
+    // Its callers then go through the environment's private network, which may add the network and a private DNS zone.
+    return changed && serviceCallsArePrivate(proposed) && !serviceCallsArePrivate(current) ? PRIVATE_CALLS_RISK : null;
+  });
   const before = new Map(envOf(current).map(variable => [variable.name, variable.value]));
   const after = new Map(envOf(proposed).map(variable => [variable.name, variable.value]));
   for (const name of new Set([...before.keys(), ...after.keys()])) {

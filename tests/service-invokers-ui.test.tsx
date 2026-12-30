@@ -20,6 +20,7 @@ vi.mock('next/link', () => ({
 
 import { ResourceFormSheet } from '../apps/web/src/components/workspace/resource-form-sheet';
 import { ProjectAccessProvider, resetProjectAccessCache } from '../apps/web/src/components/project-access';
+import { PRIVATE_CALLS_NOTE } from '../packages/core/src/private-service-calls';
 import { accessAnswer, allBut, deniedReason } from './project-access-fixtures';
 import { ServiceDetail } from '../apps/web/src/components/services/service-detail';
 
@@ -113,7 +114,7 @@ describe('Settings: services that may call a service', () => {
     expect(saveResource.mock.calls[0][1]).toMatchObject({ invokers: ['shop-api'] });
   });
 
-  test('keeps the callers on an unrelated edit, and clears them when the service becomes Internal', async () => {
+  test('keeps the callers on an unrelated edit and when the service becomes Internal', async () => {
     const saveResource = renderForm({ invokers: ['shop-api'] });
     fireEvent.change(screen.getByLabelText(/^Maximum instances/), { target: { value: '5' } });
     submit();
@@ -122,11 +123,13 @@ describe('Settings: services that may call a service', () => {
 
     const reach = screen.getByRole('group', { name: 'Who can reach it' });
     fireEvent.click(within(reach).getByRole('radio', { name: /^Internal/ }));
-    expect(screen.queryByRole('group', { name: /Services that may call it/ })).toBeNull();
-    expect(screen.getByTestId('invokers-internal').textContent).toMatch(/Other services cannot call an Internal service/);
+    const group = screen.getByRole('group', { name: /Services that may call it/ });
+    expect((within(group).getByRole('checkbox') as HTMLInputElement).checked).toBe(true);
+    expect((within(group).getByRole('checkbox') as HTMLInputElement).disabled).toBe(false);
+    expect(screen.getByTestId('invokers-private-note').textContent).toBe(PRIVATE_CALLS_NOTE);
     submit();
     await waitFor(() => expect(saveResource).toHaveBeenCalledTimes(2));
-    expect(saveResource.mock.calls[1][1]).toMatchObject({ ingress: 'private', invokers: [] });
+    expect(saveResource.mock.calls[1][1]).toMatchObject({ ingress: 'private', invokers: ['shop-api'] });
   });
 });
 

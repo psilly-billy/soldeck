@@ -63,7 +63,7 @@ run "serverless_core" {
     databases = {
       postgres = {
         name             = "postgres"
-        postgres_version = "POSTGRES_16"
+        database_version = "POSTGRES_16"
         tier             = "small"
         storage_gb       = 10
         bound_workloads  = ["api"]
@@ -324,7 +324,7 @@ run "protected_regional_database" {
     databases = {
       postgres = {
         name                     = "postgres"
-        postgres_version         = "POSTGRES_16"
+        database_version         = "POSTGRES_16"
         tier                     = "small"
         storage_gb               = 20
         bound_workloads          = []
@@ -382,7 +382,7 @@ run "downgrade_deletion_protection" {
     databases = {
       postgres = {
         name                   = "postgres"
-        postgres_version       = "POSTGRES_16"
+        database_version       = "POSTGRES_16"
         tier                   = "small"
         storage_gb             = 20
         bound_workloads        = []
@@ -408,7 +408,7 @@ run "pitr_short_retention_clamps_transaction_logs" {
     databases = {
       postgres = {
         name                   = "postgres"
-        postgres_version       = "POSTGRES_16"
+        database_version       = "POSTGRES_16"
         tier                   = "micro"
         storage_gb             = 10
         bound_workloads        = []
@@ -440,7 +440,7 @@ run "pitr_seven_backups_retention" {
     databases = {
       postgres = {
         name                   = "postgres"
-        postgres_version       = "POSTGRES_16"
+        database_version       = "POSTGRES_16"
         tier                   = "small"
         storage_gb             = 20
         bound_workloads        = []
@@ -471,7 +471,7 @@ run "backups_and_autoresize_disabled_with_flags" {
     databases = {
       postgres = {
         name                     = "postgres"
-        postgres_version         = "POSTGRES_18"
+        database_version         = "POSTGRES_18"
         tier                     = "medium"
         storage_gb               = 100
         bound_workloads          = []
@@ -518,7 +518,7 @@ run "reject_regional_micro" {
     databases = {
       postgres = {
         name                   = "postgres"
-        postgres_version       = "POSTGRES_16"
+        database_version       = "POSTGRES_16"
         tier                   = "micro"
         storage_gb             = 10
         bound_workloads        = []
@@ -538,7 +538,7 @@ run "reject_regional_without_pitr" {
     databases = {
       postgres = {
         name                   = "postgres"
-        postgres_version       = "POSTGRES_16"
+        database_version       = "POSTGRES_16"
         tier                   = "small"
         storage_gb             = 20
         bound_workloads        = []
@@ -558,7 +558,7 @@ run "reject_pitr_without_backups" {
     databases = {
       postgres = {
         name                   = "postgres"
-        postgres_version       = "POSTGRES_16"
+        database_version       = "POSTGRES_16"
         tier                   = "small"
         storage_gb             = 20
         bound_workloads        = []
@@ -578,7 +578,7 @@ run "reject_wrong_region_zone" {
     databases = {
       postgres = {
         name             = "postgres"
-        postgres_version = "POSTGRES_16"
+        database_version = "POSTGRES_16"
         tier             = "small"
         storage_gb       = 20
         bound_workloads  = []
@@ -597,7 +597,7 @@ run "reject_disk_limit_when_autoresize_disabled" {
     databases = {
       postgres = {
         name                     = "postgres"
-        postgres_version         = "POSTGRES_16"
+        database_version         = "POSTGRES_16"
         tier                     = "small"
         storage_gb               = 20
         bound_workloads          = []
@@ -617,7 +617,7 @@ run "reject_disk_limit_below_storage" {
     databases = {
       postgres = {
         name                     = "postgres"
-        postgres_version         = "POSTGRES_16"
+        database_version         = "POSTGRES_16"
         tier                     = "small"
         storage_gb               = 40
         bound_workloads          = []
@@ -637,8 +637,8 @@ run "reject_unsupported_tier_and_version" {
     databases = {
       postgres = {
         name             = "postgres"
-        postgres_version = "POSTGRES_12"
-        tier             = "large"
+        database_version = "POSTGRES_12"
+        tier             = "huge"
         storage_gb       = 20
         bound_workloads  = []
       }
@@ -848,7 +848,7 @@ run "managed_read_replicas_with_pitr_and_protection" {
     databases = {
       primary_db = {
         name                     = "orders-primary"
-        postgres_version         = "POSTGRES_16"
+        database_version         = "POSTGRES_16"
         tier                     = "small"
         storage_gb               = 20
         bound_workloads          = []
@@ -926,7 +926,7 @@ run "reject_replica_without_pitr" {
     databases = {
       primary_db = {
         name                   = "orders-primary"
-        postgres_version       = "POSTGRES_16"
+        database_version       = "POSTGRES_16"
         tier                   = "small"
         storage_gb             = 20
         bound_workloads        = []
@@ -953,7 +953,7 @@ run "reject_replica_micro_tier" {
     databases = {
       primary_db = {
         name                   = "orders-primary"
-        postgres_version       = "POSTGRES_16"
+        database_version       = "POSTGRES_16"
         tier                   = "small"
         storage_gb             = 20
         bound_workloads        = []
@@ -980,7 +980,7 @@ run "reject_replica_storage_below_primary" {
     databases = {
       primary_db = {
         name                   = "orders-primary"
-        postgres_version       = "POSTGRES_16"
+        database_version       = "POSTGRES_16"
         tier                   = "small"
         storage_gb             = 30
         bound_workloads        = []
@@ -1007,7 +1007,7 @@ run "reject_duplicate_replica_and_primary_names" {
     databases = {
       primary_a = {
         name                   = "db-a"
-        postgres_version       = "POSTGRES_16"
+        database_version       = "POSTGRES_16"
         tier                   = "small"
         storage_gb             = 20
         bound_workloads        = []
@@ -1023,7 +1023,7 @@ run "reject_duplicate_replica_and_primary_names" {
       }
       primary_b = {
         name             = "db-b"
-        postgres_version = "POSTGRES_16"
+        database_version = "POSTGRES_16"
         tier             = "small"
         storage_gb       = 20
         bound_workloads  = []
@@ -1041,7 +1041,7 @@ run "reject_replica_invalid_region" {
     databases = {
       primary_db = {
         name                   = "orders-primary"
-        postgres_version       = "POSTGRES_16"
+        database_version       = "POSTGRES_16"
         tier                   = "small"
         storage_gb             = 20
         bound_workloads        = []
@@ -1096,7 +1096,7 @@ run "bound_job_and_unbound_service_vpc_isolation" {
     databases = {
       primary_db = {
         name             = "app-db"
-        postgres_version = "POSTGRES_17"
+        database_version = "POSTGRES_17"
         tier             = "small"
         storage_gb       = 20
         bound_workloads  = ["db-migrator"]
@@ -1123,7 +1123,7 @@ run "replica_inherits_flags_and_disabled_autoresize" {
     databases = {
       primary_db = {
         name                     = "analytics-primary"
-        postgres_version         = "POSTGRES_18"
+        database_version         = "POSTGRES_18"
         tier                     = "medium"
         storage_gb               = 40
         bound_workloads          = []
@@ -1181,7 +1181,7 @@ run "reject_replica_colliding_with_own_primary_and_duplicates" {
     databases = {
       primary_db = {
         name                   = "orders-primary"
-        postgres_version       = "POSTGRES_16"
+        database_version       = "POSTGRES_16"
         tier                   = "small"
         storage_gb             = 20
         bound_workloads        = []
@@ -1208,7 +1208,7 @@ run "reject_duplicate_replica_names_on_same_primary" {
     databases = {
       primary_db = {
         name                   = "orders-primary"
-        postgres_version       = "POSTGRES_16"
+        database_version       = "POSTGRES_16"
         tier                   = "small"
         storage_gb             = 20
         bound_workloads        = []
@@ -1240,7 +1240,7 @@ run "reject_invalid_flag_and_backup_window" {
     databases = {
       primary_db = {
         name              = "orders-primary"
-        postgres_version  = "POSTGRES_16"
+        database_version  = "POSTGRES_16"
         tier              = "small"
         storage_gb        = 20
         bound_workloads   = []
@@ -1288,7 +1288,7 @@ run "protected_database_override_and_custom_flags" {
     databases = {
       primary = {
         name                   = "primary"
-        postgres_version       = "POSTGRES_16"
+        database_version       = "POSTGRES_16"
         tier                   = "small"
         storage_gb             = 20
         bound_workloads        = []
@@ -1465,7 +1465,7 @@ run "install_id_labels_resources_but_not_revision_templates" {
     databases = {
       postgres = {
         name             = "postgres"
-        postgres_version = "POSTGRES_16"
+        database_version = "POSTGRES_16"
         tier             = "small"
         storage_gb       = 10
         bound_workloads  = ["api"]
@@ -1762,7 +1762,7 @@ run "no_project_read_without_invokers" {
   }
 }
 
-run "reject_invokers_on_internal_service" {
+run "invokers_on_internal_service_are_accepted" {
   command = plan
 
   variables {
@@ -1774,7 +1774,10 @@ run "reject_invokers_on_internal_service" {
     }
   }
 
-  expect_failures = [var.services]
+  assert {
+    condition     = toset(keys(google_cloud_run_v2_service_iam_member.service_invoker)) == toset(["worker/service/api"])
+    error_message = "An Internal service may have callers; private_service_calls.tftest.hcl checks how they reach it."
+  }
 }
 
 run "reject_service_invoking_itself" {

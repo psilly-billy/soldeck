@@ -7,7 +7,10 @@ import type { PgBoss } from 'pg-boss';
 import { isUuid } from '../../core/src/applications';
 import {
   ADMIN_RECOVERY_CODES,
+  builtInUserHost,
   DatabaseAdminError,
+  databaseUserToCreate,
+  isSystemDatabaseObjectName,
   databaseCharset,
   databaseCollation,
   databaseObjectName,
@@ -145,16 +148,19 @@ export function databaseAdministration(
     if (typeof raw !== 'string' || !/^[a-zA-Z0-9_-]{1,255}$/.test(raw)) throw new DatabaseAdminError('Provide a valid Secret Manager secret ID.');
     return raw;
   }
-  function isSystemName(name: string) {
-    return ['postgres', 'template0', 'template1'].includes(name.toLowerCase()) || /^(cloudsql|pg_)/i.test(name);
+  /** The engine of a database as the records say (null for another engine), read before the change is reserved. */
+  async function engineOf(id: string) {
+    return (await resolveDatabaseTarget(pool, organizationId, id)).engine ?? null;
   }
   /** Creating an object under a built-in name: a name clash, refused as input. */
-  function guardSystem(name: string) {
-    if (isSystemName(name)) throw new DatabaseAdminError('This name belongs to a built-in Cloud SQL database or user. Choose another name.');
+  function guardSystem(name: string, engine: DatabaseTarget['engine']) {
+    if (isSystemDatabaseObjectName(name, engine)) {
+      throw new DatabaseAdminError('This name belongs to a built-in Cloud SQL database or user. Choose another name.');
+    }
   }
   /** Deleting a built-in database or user is the user's call (Cloud SQL itself refuses some): an "Are you sure?" warning. */
-  function systemDeleteWarning(name: string, what: 'database' | 'user'): OverridableWarning | null {
-    return isSystemName(name) ? {
+  function systemDeleteWarning(name: string, what: 'database' | 'user', engine: DatabaseTarget['engine']): OverridableWarning | null {
+    return isSystemDatabaseObjectName(name, engine) ? {
       code: 'system_resource',
       message: `${name} is a built-in Cloud SQL ${what}. Deleting it can break the instance or the tools that connect to it.`,
     } : null;
@@ -866,9 +872,11 @@ export function databaseAdministration(
     async createDatabase(id: string, body: Record<string, unknown>, confirmOverrides?: ReadonlySet<string>) {
       validateFields(body, ['name', 'charset', 'collation']);
       const name = databaseObjectName(body.name);
-      guardSystem(name);
-      const charset = databaseCharset(body.charset);
-      const collation = databaseCollation(body.collation);
+      const engine = await engineOf(id);
+      guardSystem(name, engine);
+      // MySQL takes its own character sets and collations; left out, the server default (utf8mb4) applies.
+      const charset = databaseCharset(body.charset, engine ?? 'postgres');
+      const collation = databaseCollation(body.collation, engine ?? 'postgres', charset);
       const metadata: Record<string, unknown> = {
         ...(charset ? { charset } : {}),
         ...(collation ? { collation } : {}),
@@ -879,14 +887,16 @@ export function databaseAdministration(
       validateFields(body, ['name', 'confirmation']);
       const name = databaseObjectName(body.name);
       return mutate(id, 'delete_database', name, {
-        disruptive: true, confirmation: body.confirmation, warnings: [systemDeleteWarning(name, 'database')], confirmOverrides,
+        disruptive: true, confirmation: body.confirmation, warnings: [systemDeleteWarning(name, 'database', await engineOf(id))], confirmOverrides,
       });
     },
     async createUser(id: string, body: Record<string, unknown>, confirmOverrides?: ReadonlySet<string>) {
       validateFields(body, ['name', 'type', 'password', 'secretId', 'confirmation']);
       const type = databaseUserType(body.type);
-      const name = databaseUserName(body.name, type);
-      guardSystem(name);
+      const engine = await engineOf(id);
+      // MySQL lists an IAM principal by the part of its email before @, but is given the whole email.
+      const { name, email } = databaseUserToCreate(body.name, type, engine ?? 'postgres');
+      guardSystem(name, engine);
       if (type !== 'BUILT_IN' && (body.password !== undefined || body.secretId !== undefined)) {
         throw new DatabaseAdminError('IAM users are passwordless.');
       }
@@ -898,6 +908,9 @@ export function databaseAdministration(
       // Passwordless CLOUD_IAM_USER / CLOUD_IAM_SERVICE_ACCOUNT creation needs none.
       return mutate(id, 'create_user', name, {
         type,
+        // A MySQL password user may connect from any host, as Cloud SQL's console makes one.
+        host: type === 'BUILT_IN' ? builtInUserHost(engine) : undefined,
+        ...(email ? { metadata: { iamEmail: email } } : {}),
         secretId,
         disruptive: type === 'BUILT_IN' || Boolean(secretId),
         confirmation: body.confirmation,
@@ -942,10 +955,14 @@ export function databaseAdministration(
     },
     async deleteUser(id: string, body: Record<string, unknown>, confirmOverrides?: ReadonlySet<string>) {
       validateFields(body, ['name', 'type', 'host', 'confirmation']);
-      const name = databaseUserName(body.name, body.type === undefined ? undefined : databaseUserType(body.type));
+      const engine = await engineOf(id);
+      // MySQL lists IAM principals by a plain name, not an email, so only the name's characters are checked.
+      const type = body.type === undefined || engine === 'mysql' ? undefined : databaseUserType(body.type);
+      if (body.type !== undefined) databaseUserType(body.type);
+      const name = databaseUserName(body.name, type);
       return mutate(id, 'delete_user', name, {
         host: userHost(body.host), disruptive: true, confirmation: body.confirmation,
-        warnings: [systemDeleteWarning(name, 'user')], confirmOverrides,
+        warnings: [systemDeleteWarning(name, 'user', engine)], confirmOverrides,
       });
     },
   };

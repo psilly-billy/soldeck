@@ -37,7 +37,7 @@ import type { KeyValueRow } from './job-bucket-fields';
 import { cpuPresets, memoryPresets, type WorkspaceResource } from './model';
 import { InlineAlert, Panel, StatusPill } from './primitives';
 import { ResourceForm } from './resource-form';
-import { pick } from './resource-form-model';
+import { nearestMemoryPreset, pick } from './resource-form-model';
 import { specNumber } from './resource-list';
 import { NEW_SERVICE_DEFAULTS } from './service-defaults';
 import { SheetHeading, useLastPresent } from './sheet-heading';
@@ -107,7 +107,7 @@ export function imageDeployInitialProps(formSettings: ProposalFormSettings): {
   const exposure = exposureFromSpec(spec) ?? DEFAULT_EXPOSURE;
   const cpuPreset = pick(spec.cpuPreset, cpuPresets, NEW_SERVICE_DEFAULTS.cpuPreset);
   const rawMemory = pick(spec.memoryPreset, memoryPresets, NEW_SERVICE_DEFAULTS.memoryPreset);
-  const memoryPreset = cpuPreset === '1' && rawMemory === '4Gi' ? '2Gi' : rawMemory;
+  const memoryPreset = nearestMemoryPreset(cpuPreset, rawMemory);
   const sizing: ServiceSizing = {
     port: String(specNumber(spec.port) ?? NEW_SERVICE_DEFAULTS.port),
     ingress: exposureSpec(exposure).ingress,

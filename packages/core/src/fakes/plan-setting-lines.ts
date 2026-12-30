@@ -8,6 +8,8 @@
 import { DATABASE_MACHINES } from '../cost-estimate';
 import type { PlannedResource, WorkloadEnvVar } from '../managed-resources';
 import { secretVariableName } from '../managed-extras';
+import { DEFAULT_SCHEDULE_TIME_ZONE } from '../schedule-time-zones';
+import { databaseEngine, iamAuthenticationFlag } from '../database-engines';
 import {
   createSummaryLine, databaseFlagLine, envChangeLine, labelLine, lifecycleRuleLines, lifecycleRuleWords, otherSettingsLine,
   settingChangeLine, settingValue, SETTING_LINE_INDENT, SETTING_WORDS, type SettingName,
@@ -36,9 +38,12 @@ const FIELDS: Record<Kind, Record<string, SettingName | readonly [SettingName, (
   job: {
     command: 'command', args: 'args', cpuPreset: 'cpu', memoryPreset: 'memory', maxRetries: 'maxRetries',
     taskTimeoutSeconds: 'taskTimeout', schedule: 'schedule', externalDatabaseIds: 'externalDatabases',
+    // A Job without a time zone runs its schedule in Etc/UTC, as the real Scheduler job does.
+    timeZone: ['timeZone', value => value ?? DEFAULT_SCHEDULE_TIME_ZONE],
   },
   database: {
-    postgresVersion: 'postgresVersion', tierPreset: ['databaseTier', tier], storageGb: 'storage', availabilityType: 'availability',
+    // Both are the one `database_version` of the real preview, whose words name the engine by the value.
+    postgresVersion: 'postgresVersion', mysqlVersion: 'postgresVersion', tierPreset: ['databaseTier', tier], storageGb: 'storage', availabilityType: 'availability',
     preferredZone: 'preferredZone', backupEnabled: 'backups', backupStartTime: 'backupStartTime', backupRetentionCount: 'backupsKept',
     backupRetention: 'backupsKept', pointInTimeRecovery: 'pointInTimeRecovery', diskAutoresize: 'diskAutoresize',
     diskAutoresizeLimitGb: 'diskAutoresizeLimit', deletionProtection: 'deletionProtection', readReplicas: ['readReplicas', replicaNames],
@@ -60,7 +65,7 @@ const NOT_SETTINGS = new Set(['name', 'computeDriver', 'privateNetworking']);
 /** The database flags a spec sets, by flag name, as the OpenTofu module writes them. */
 function databaseFlags(spec: Spec): Map<string, string> {
   const flags = new Map(Object.entries((spec.databaseFlags ?? {}) as Record<string, string>));
-  if (spec.iamAuthEnabled === true) flags.set('cloudsql.iam_authentication', 'on');
+  if (spec.iamAuthEnabled === true) flags.set(iamAuthenticationFlag(databaseEngine(spec)), 'on');
   if (typeof spec.maxConnections === 'number') flags.set('max_connections', String(spec.maxConnections));
   if (typeof spec.logMinDurationMs === 'number') flags.set('log_min_duration_statement', String(spec.logMinDurationMs));
   if (typeof spec.pgStatStatements === 'boolean') flags.set('pg_stat_statements.track', spec.pgStatStatements ? 'top' : 'none');
@@ -128,6 +133,8 @@ export function fakeSettingLines(kind: Kind, specBefore: Spec, specAfter: Spec):
     if (NOT_SETTINGS.has(field) || same(before[field], after[field])) continue;
     if (field === 'env' || FLAG_FIELDS.has(field) || field === 'labels' || field === 'lifecycle' || field === 'variables') continue;
     if (kind === 'topic' && (field === 'publishers' || field === 'push' || field === 'pullers')) continue;
+    // A schedule added or removed creates or deletes the Scheduler job, time zone and all: no line of its own.
+    if (field === 'timeZone' && (before.schedule === undefined || after.schedule === undefined)) continue;
     const mapped = FIELDS[kind][field];
     if (!mapped) { other += 1; continue; }
     const [setting, read] = typeof mapped === 'string' ? [mapped, (value: unknown) => value] as const : mapped;
@@ -169,7 +176,7 @@ export function fakeSettingLines(kind: Kind, specBefore: Spec, specAfter: Spec):
 const CREATE_SUMMARY: Record<Kind, string[]> = {
   service: ['memoryPreset', 'cpuPreset', 'cpuAlwaysAllocated', 'minInstances', 'maxInstances', 'port', 'ingress'],
   job: ['memoryPreset', 'cpuPreset', 'maxRetries', 'taskTimeoutSeconds'],
-  database: ['postgresVersion', 'tierPreset', 'storageGb', 'availabilityType', 'backupEnabled', 'pointInTimeRecovery', 'deletionProtection'],
+  database: ['postgresVersion', 'mysqlVersion', 'tierPreset', 'storageGb', 'availabilityType', 'backupEnabled', 'pointInTimeRecovery', 'deletionProtection'],
   bucket: ['storageClass', 'versioning', 'publicAccessPrevention'],
   secret: [],
   topic: [],

@@ -71,8 +71,9 @@ variable "services" {
     domains_only = optional(bool, false)
     # Names of other services of this Environment that may call this one. Each one's runtime
     # service account gets roles/run.invoker on this service only, and the address of this service
-    # in SOLDECK_SERVICE_URL_<NAME>. Requires public ingress: internal ingress refuses calls from
-    # another Cloud Run service. A name with no service in this Environment grants nothing.
+    # in SOLDECK_SERVICE_URL_<NAME>. With internal ingress each caller is also attached to the
+    # environment's private network, which reaches run.app privately ("Calls to Internal services" in main.tf).
+    # A name with no service in this Environment grants nothing.
     invokers = optional(set(string), [])
     # Variables, by name, that get this service's own address: its deterministic run.app URL, known
     # before the service exists (an app such as n8n reads its public address from them).
@@ -134,12 +135,11 @@ variable "services" {
   validation {
     condition = alltrue([
       for service in values(var.services) : (
-        (length(service.invokers) == 0 || service.ingress == "public")
-        && !contains(service.invokers, service.name)
+        !contains(service.invokers, service.name)
         && length(service.invokers) <= 20
       )
     ])
-    error_message = "Services that may call a service need it to use public ingress, must be other services, and are at most 20."
+    error_message = "Services that may call a service must be other services, and are at most 20."
   }
 
   validation {
@@ -155,6 +155,21 @@ variable "services" {
     ])
     error_message = "Service environment variables must be unique, valid names that Cloud Run and Soldeck do not reserve, each kept variable must be either a value or a secret reference, and at most 10 variables may get the service's own address."
   }
+
+  # The CPU and memory pairs Cloud Run accepts, as Soldeck offers them (cpuMemoryProblem in
+  # packages/core/src/managed-resources.ts): more memory needs more CPUs (4Gi and 8Gi need 2,
+  # 16Gi needs 4, 32Gi needs 8), and 4 CPUs need at least 2Gi, 8 CPUs at least 4Gi.
+  validation {
+    condition = alltrue([
+      for workload in values(var.services) : try(
+        lookup({ "512Mi" = 1, "1Gi" = 1, "2Gi" = 1, "4Gi" = 2, "8Gi" = 2, "16Gi" = 4, "32Gi" = 8 }, workload.memory, 99) <= tonumber(workload.cpu)
+        && lookup({ "512Mi" = 512, "1Gi" = 1024, "2Gi" = 2048, "4Gi" = 4096, "8Gi" = 8192, "16Gi" = 16384, "32Gi" = 32768 }, workload.memory, 0)
+        >= lookup({ "1" = 512, "2" = 512, "4" = 2048, "8" = 4096 }, workload.cpu, 65536),
+        false
+      )
+    ])
+    error_message = "Use 1, 2, 4 or 8 CPUs and 512Mi to 32Gi of memory in a pair Cloud Run accepts: 4Gi and 8Gi need 2 CPUs, 16Gi needs 4, 32Gi needs 8, and 4 CPUs need at least 2Gi, 8 CPUs at least 4Gi."
+  }
 }
 
 variable "jobs" {
@@ -168,6 +183,8 @@ variable "jobs" {
     command                = list(string)
     args                   = list(string)
     schedule               = optional(string)
+    # The tz database name Cloud Scheduler reads the schedule in. Null: Etc/UTC. Only with a schedule.
+    time_zone = optional(string)
     # Plain environment variables. Secrets are injected separately from bound Secrets.
     env = optional(list(object({
       name  = string
@@ -201,12 +218,36 @@ variable "jobs" {
     ])
     error_message = "Job retries must be 0-10, task timeouts whole seconds, environment variables unique, valid names that Cloud Run and Soldeck do not reserve, and each kept variable either a value or a secret reference."
   }
+
+  # The CPU and memory pairs Cloud Run accepts, as Soldeck offers them (cpuMemoryProblem in
+  # packages/core/src/managed-resources.ts): more memory needs more CPUs (4Gi and 8Gi need 2,
+  # 16Gi needs 4, 32Gi needs 8), and 4 CPUs need at least 2Gi, 8 CPUs at least 4Gi.
+  validation {
+    condition = alltrue([
+      for workload in values(var.jobs) : try(
+        lookup({ "512Mi" = 1, "1Gi" = 1, "2Gi" = 1, "4Gi" = 2, "8Gi" = 2, "16Gi" = 4, "32Gi" = 8 }, workload.memory, 99) <= tonumber(workload.cpu)
+        && lookup({ "512Mi" = 512, "1Gi" = 1024, "2Gi" = 2048, "4Gi" = 4096, "8Gi" = 8192, "16Gi" = 16384, "32Gi" = 32768 }, workload.memory, 0)
+        >= lookup({ "1" = 512, "2" = 512, "4" = 2048, "8" = 4096 }, workload.cpu, 65536),
+        false
+      )
+    ])
+    error_message = "Use 1, 2, 4 or 8 CPUs and 512Mi to 32Gi of memory in a pair Cloud Run accepts: 4Gi and 8Gi need 2 CPUs, 16Gi needs 4, 32Gi needs 8, and 4 CPUs need at least 2Gi, 8 CPUs at least 4Gi."
+  }
+
+  validation {
+    condition = alltrue([
+      for job in values(var.jobs) : job.time_zone == null || (
+        job.schedule != null && can(regex("^[A-Z][A-Za-z0-9_+-]*(/[A-Z][A-Za-z0-9_+-]*){0,2}$", job.time_zone)) && length(job.time_zone) <= 64
+      )
+    ])
+    error_message = "A job's time zone needs a schedule and must be a time zone database name such as Europe/Berlin."
+  }
 }
 
 variable "databases" {
   type = map(object({
     name                     = string
-    postgres_version         = string
+    database_version         = string
     tier                     = string
     storage_gb               = number
     bound_workloads          = set(string)
@@ -256,16 +297,26 @@ variable "databases" {
 
   validation {
     condition = alltrue([
+      for db in values(var.databases) : !startswith(db.database_version, "MYSQL_") || (
+        length(db.database_flags) == 0 && db.log_min_duration_ms == null && db.pg_stat_statements == null
+      )
+    ])
+    error_message = "Custom memory flags, slow query logging and statement tracking are PostgreSQL settings. MySQL databases do not have them."
+  }
+
+  # The Cloud SQL version also names the engine: POSTGRES_13 to POSTGRES_18, MYSQL_8_0 or MYSQL_8_4.
+  validation {
+    condition = alltrue([
       for db in values(var.databases) : (
-        can(regex("^POSTGRES_(1[3-8])$", db.postgres_version))
-        && contains(["micro", "small", "medium"], db.tier)
+        can(regex("^(POSTGRES_(1[3-8])|MYSQL_8_[04])$", db.database_version))
+        && contains(["micro", "small", "medium", "large", "xlarge"], db.tier)
         && db.storage_gb >= 10 && db.storage_gb <= 65536 && floor(db.storage_gb) == db.storage_gb
         && (db.availability_type == "ZONAL" || (db.availability_type == "REGIONAL" && db.tier != "micro" && db.point_in_time_recovery))
         && (!db.point_in_time_recovery || db.backup_enabled)
         && (db.preferred_zone == null ? true : can(regex("^${var.region}-[a-z]$", db.preferred_zone)))
       )
     ])
-    error_message = "Use PostgreSQL 13-18, a supported tier, 10-65536 GB storage, and a zone in the environment region. Regional availability requires a dedicated tier and point-in-time recovery. Point-in-time recovery requires automated backups."
+    error_message = "Use PostgreSQL 13-18 or MySQL 8.0 or 8.4, a supported tier, 10-65536 GB storage, and a zone in the environment region. Regional availability requires a dedicated tier and point-in-time recovery. Point-in-time recovery requires automated backups."
   }
 
   validation {
@@ -277,7 +328,9 @@ variable "databases" {
         && (db.disk_autoresize || db.disk_autoresize_limit_gb == 0)
         && (db.disk_autoresize_limit_gb == 0 || (db.disk_autoresize_limit_gb >= db.storage_gb && db.disk_autoresize_limit_gb <= 65536))
         && floor(db.disk_autoresize_limit_gb) == db.disk_autoresize_limit_gb
-        && (db.max_connections == null ? true : (db.max_connections >= 14 && db.max_connections <= 262140 && floor(db.max_connections) == db.max_connections))
+        && (db.max_connections == null ? true : (floor(db.max_connections) == db.max_connections && (startswith(db.database_version, "MYSQL_")
+          ? db.max_connections >= 1 && db.max_connections <= 100000
+        : db.max_connections >= 14 && db.max_connections <= 262140)))
         && (db.log_min_duration_ms == null ? true : (db.log_min_duration_ms >= -1 && db.log_min_duration_ms <= 2147483647 && floor(db.log_min_duration_ms) == db.log_min_duration_ms))
       )
     ])
@@ -292,7 +345,7 @@ variable "databases" {
             for replica in db.read_replicas : (
               can(regex("^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", replica.name))
               && replica.name != db.name
-              && contains(["small", "medium"], replica.tier)
+              && contains(["small", "medium", "large", "xlarge"], replica.tier)
               && replica.storage_gb >= db.storage_gb && replica.storage_gb <= 65536 && floor(replica.storage_gb) == replica.storage_gb
               && contains(["ZONAL", "REGIONAL"], replica.availability_type)
               && (replica.region == null ? true : can(regex("^[a-z]+-[a-z]+[0-9]$", replica.region)))
@@ -301,7 +354,7 @@ variable "databases" {
         )
       )
     ])
-    error_message = "Read replicas require primary automated backups and point-in-time recovery, valid unique names, dedicated tiers (small/medium), integer storage >= primary storage, valid availability type, and a valid GCP region."
+    error_message = "Read replicas require primary automated backups and point-in-time recovery, valid unique names, dedicated tiers (small, medium, large or xlarge), integer storage >= primary storage, valid availability type, and a valid GCP region."
   }
 
   validation {
@@ -317,6 +370,16 @@ variable "databases" {
 }
 
 variable "database_deletion_protection" {
+  type    = bool
+  default = false
+}
+
+# The environment's private network and subnet exist already (the worker reads that from the
+# stored state). They then stay, whatever needs them now: Cloud Run keeps a detached workload's
+# address in the subnet for an hour or two, so deleting the subnet in the change that detaches it
+# always fails. They cost nothing; a teardown deletes them, and waits for Google if it has to.
+# False (the default) changes nothing for an environment without them.
+variable "keep_private_network" {
   type    = bool
   default = false
 }

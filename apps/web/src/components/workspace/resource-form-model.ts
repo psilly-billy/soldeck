@@ -1,4 +1,13 @@
 import {
+  DATABASE_ENGINE_CHANGE_MESSAGE,
+  DATABASE_VERSION_OPTIONS,
+  DEFAULT_DATABASE_VERSIONS,
+  databaseEngine,
+  databaseVersion,
+  mysqlMajorVersion,
+  type DatabaseEngine,
+} from '../../../../../packages/core/src/database-engines';
+import {
   databaseAvailabilityTypes,
   databaseDefaults,
   defaultDiskGrowthLimitGb,
@@ -12,11 +21,12 @@ import {
 import type { JobBucketValues, KeyValueRow } from './job-bucket-fields';
 import { DOMAINS_ONLY_WITH_OWN_ADDRESS, MAX_SERVICE_DOMAINS, ownUrlEnvClash, serviceOwnUrlEnv } from '../../../../../packages/core/src/managed-resources';
 import { cronScheduleProblem } from '../../../../../packages/core/src/cron-schedule';
+import { DEFAULT_SCHEDULE_TIME_ZONE, scheduleTimeZoneProblem } from '../../../../../packages/core/src/schedule-time-zones';
 import { databaseTierProblem } from '../../../../../packages/core/src/cloud-sql-tiers';
 import { errorMessage } from '@/lib/api';
 import {
-  RESOURCE_KINDS, bucketStorageClasses, cpuPresets, databaseTiers, memoryPresets,
-  type ManageableKind, type WorkspaceResource,
+  RESOURCE_KINDS, bucketStorageClasses, cpuMemoryProblem, cpuPresets, databaseTiers, memoryPresets, memoryPresetsFor, replicaTiers,
+  type CpuPreset, type ManageableKind, type MemoryPreset, type WorkspaceResource,
 } from './model';
 type ResourceKind = Exclude<ManageableKind, 'topic'>;
 import { NEW_SERVICE_DEFAULTS } from './service-defaults';
@@ -33,19 +43,42 @@ const NAME_PATTERN = /^[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
 /** Same rule for the `pattern` attribute, which browsers compile with the `v` flag. */
 export const NAME_PATTERN_ATTRIBUTE = '[a-z]([a-z0-9\\-]{0,46}[a-z0-9])?';
 export const CRON_PATTERN_ATTRIBUTE = '\\s*[0-9*,\\/\\-]+(\\s+[0-9*,\\/\\-]+){4}\\s*';
-export const POSTGRES_VERSIONS = ['POSTGRES_18', 'POSTGRES_17', 'POSTGRES_16', 'POSTGRES_15', 'POSTGRES_14', 'POSTGRES_13'] as const;
 
 /** Machine size behind each tier preset, as provisioned on Cloud SQL. */
 export const TIER_DETAIL: Record<typeof databaseTiers[number], string> = {
   micro: 'shared vCPU',
   small: '1 vCPU, 3.75 GB',
   medium: '2 vCPU, 7.5 GB',
+  large: '4 vCPU, 15 GB',
+  xlarge: '8 vCPU, 30 GB',
 };
+
+/** Nearest memory preset allowed with `cpuPreset`, keeping `memoryPreset` when already valid. */
+export function nearestMemoryPreset(cpuPreset: CpuPreset, memoryPreset: MemoryPreset): MemoryPreset {
+  const allowed = memoryPresetsFor(cpuPreset);
+  if (allowed.includes(memoryPreset)) return memoryPreset;
+  const currentIndex = memoryPresets.indexOf(memoryPreset);
+  return allowed.reduce((best, candidate) =>
+    Math.abs(memoryPresets.indexOf(candidate) - currentIndex) < Math.abs(memoryPresets.indexOf(best) - currentIndex)
+      ? candidate : best, allowed[0]!);
+}
+
+/** Plain hint naming the memory presets allowed with `cpuPreset`. */
+export function memoryHintForCpu(cpuPreset: CpuPreset): string {
+  const allowed = memoryPresetsFor(cpuPreset);
+  return `${cpuPreset} vCPU allows ${allowed[0]} to ${allowed[allowed.length - 1]}.`;
+}
+
+/** Formats a list of options in plain English ("small and medium", "small, medium, large and xlarge"). */
+export function formatOptionList(items: readonly string[]): string {
+  if (items.length <= 2) return items.join(' and ');
+  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
 
 export interface ReadReplicaFormRow {
   name: string;
   region: string;
-  tierPreset: 'small' | 'medium';
+  tierPreset: typeof replicaTiers[number];
   storageGb: string;
   availabilityType: 'ZONAL' | 'REGIONAL';
   appliedRegion?: string;
@@ -70,7 +103,9 @@ export interface FormValues extends JobBucketValues {
   command: string;
   args: string;
   schedule: string;
-  postgresVersion: string;
+  timeZone: string;
+  databaseEngine: DatabaseEngine;
+  databaseVersion: string;
   tierPreset: typeof databaseTiers[number];
   storageGb: string;
   availabilityType: typeof databaseAvailabilityTypes[number];
@@ -141,7 +176,7 @@ function parseInitialReplicas(
     rows.push({
       name,
       region: typeof rec.region === 'string' ? rec.region : '',
-      tierPreset: rec.tierPreset === 'medium' ? 'medium' : 'small',
+      tierPreset: pick(rec.tierPreset, replicaTiers, 'small'),
       storageGb: String(specNumber(rec.storageGb) ?? fallbackStorageGb),
       availabilityType: rec.availabilityType === 'REGIONAL' ? 'REGIONAL' : 'ZONAL',
       ...(applied?.region !== undefined ? { appliedRegion: applied.region } : {}),
@@ -158,13 +193,15 @@ export function initialValues(resource?: WorkspaceResource, initialSpec?: Record
   const cpuPreset = pick(spec.cpuPreset, cpuPresets, NEW_SERVICE_DEFAULTS.cpuPreset);
   const memoryPreset = pick(spec.memoryPreset, memoryPresets, NEW_SERVICE_DEFAULTS.memoryPreset);
   const primaryStorage = specNumber(spec.storageGb) ?? 10;
+  const engine = databaseEngine(spec);
+  const engineVersions = DATABASE_VERSION_OPTIONS[engine].map(option => option.value);
   return {
     name: resource?.name ?? specText(spec.name) ?? '',
     port: String(specNumber(spec.port) ?? NEW_SERVICE_DEFAULTS.port),
     exposure: exposureFromSpec(spec.ingress === undefined ? { ...spec, ingress: NEW_SERVICE_DEFAULTS.ingress } : spec) ?? DEFAULT_EXPOSURE,
     publicConfirmed: false,
     cpuPreset,
-    memoryPreset: cpuPreset === '1' && memoryPreset === '4Gi' ? '2Gi' : memoryPreset,
+    memoryPreset: nearestMemoryPreset(cpuPreset, memoryPreset),
     maxConcurrency: specNumber(spec.maxConcurrency)?.toString() ?? '',
     requestTimeoutSeconds: specNumber(spec.requestTimeoutSeconds)?.toString() ?? '',
     minInstances: String(specNumber(spec.minInstances) ?? NEW_SERVICE_DEFAULTS.minInstances),
@@ -172,7 +209,12 @@ export function initialValues(resource?: WorkspaceResource, initialSpec?: Record
     command: specList(spec.command).join('\n'),
     args: specList(spec.args).join('\n'),
     schedule: specText(spec.schedule) ?? '',
-    postgresVersion: pick(spec.postgresVersion, POSTGRES_VERSIONS, 'POSTGRES_16'),
+    timeZone: (() => {
+      const saved = specText(spec.timeZone);
+      return !saved || saved === 'UTC' ? DEFAULT_SCHEDULE_TIME_ZONE : saved;
+    })(),
+    databaseEngine: engine,
+    databaseVersion: pick(databaseVersion(spec), engineVersions, DEFAULT_DATABASE_VERSIONS[engine]),
     tierPreset: pick(spec.tierPreset, databaseTiers, 'micro'),
     storageGb: String(primaryStorage),
     availabilityType: pick(spec.availabilityType, databaseAvailabilityTypes, databaseDefaults.availabilityType),
@@ -282,8 +324,8 @@ export function buildSpec(kind: ResourceKind, values: FormValues): Record<string
         ...(values.externalDatabaseIds.length > 0 ? { externalDatabaseIds: values.externalDatabaseIds } : {}),
         // Always sent, so removing the last variable removes it in Google Cloud too.
         env: serviceEnvFromRows(values.env),
-        // Always sent, so clearing the last one removes its permission too. Internal allows none.
-        invokers: values.exposure === 'internal' ? [] : values.invokers,
+        // Always sent, so clearing the last one removes its permission too.
+        invokers: values.invokers,
         domains,
         // Always sent with domains: true only when ticked and at least one domain is entered.
         domainsOnly: domains.length > 0 && values.domainsOnly,
@@ -294,12 +336,17 @@ export function buildSpec(kind: ResourceKind, values: FormValues): Record<string
     }
     case 'job': {
       const schedule = values.schedule.trim();
+      const timeZone = values.timeZone.trim();
+      const nonDefaultTimeZone = schedule && timeZone && timeZone !== DEFAULT_SCHEDULE_TIME_ZONE && timeZone !== 'UTC'
+        ? timeZone : undefined;
       const env = filledRows(values.env).map(row => ({ name: row.key.trim(), value: row.value }));
       const maxRetries = optionalWholeNumber(values.maxRetries);
       const taskTimeoutSeconds = optionalWholeNumber(values.taskTimeoutSeconds);
       return {
         name, command: lines(values.command), args: lines(values.args),
-        ...(schedule ? { schedule } : {}), cpuPreset, memoryPreset,
+        ...(schedule ? { schedule } : {}),
+        ...(nonDefaultTimeZone ? { timeZone: nonDefaultTimeZone } : {}),
+        cpuPreset, memoryPreset,
         ...(values.externalDatabaseIds.length > 0 ? { externalDatabaseIds: values.externalDatabaseIds } : {}),
         ...(env.length > 0 ? { env } : {}),
         ...(maxRetries === undefined ? {} : { maxRetries }),
@@ -307,15 +354,20 @@ export function buildSpec(kind: ResourceKind, values: FormValues): Record<string
       };
     }
     case 'database': {
+      const isMysql = values.databaseEngine === 'mysql';
       const maxConnectionsText = values.maxConnections.trim();
       const logMinDurationText = values.logMinDurationMs.trim();
       const workMemText = values.flagWorkMem.trim();
       const maintenanceWorkMemText = values.flagMaintenanceWorkMem.trim();
       const databaseFlags: Record<string, string> = {};
-      if (workMemText !== '') databaseFlags.work_mem = workMemText;
-      if (maintenanceWorkMemText !== '') databaseFlags.maintenance_work_mem = maintenanceWorkMemText;
+      if (!isMysql) {
+        if (workMemText !== '') databaseFlags.work_mem = workMemText;
+        if (maintenanceWorkMemText !== '') databaseFlags.maintenance_work_mem = maintenanceWorkMemText;
+      }
       return {
-        name, boundWorkloads, postgresVersion: values.postgresVersion, tierPreset: values.tierPreset,
+        name, boundWorkloads,
+        ...(isMysql ? { mysqlVersion: values.databaseVersion } : { postgresVersion: values.databaseVersion }),
+        tierPreset: values.tierPreset,
         storageGb: wholeNumber(values.storageGb), privateNetworking: true,
         availabilityType: values.availabilityType, preferredZone: values.preferredZone.trim() || undefined,
         backupEnabled: values.backupEnabled,
@@ -327,9 +379,11 @@ export function buildSpec(kind: ResourceKind, values: FormValues): Record<string
           : values.diskAutoresizeLimitGb === '' ? defaultGrowthLimit(values.storageGb) : wholeNumber(values.diskAutoresizeLimitGb),
         iamAuthEnabled: values.iamAuthEnabled,
         maxConnections: maxConnectionsText === '' ? undefined : wholeNumber(maxConnectionsText),
-        logMinDurationMs: logMinDurationText === '' ? undefined : signedWholeNumber(logMinDurationText),
-        pgStatStatements: values.pgStatStatements === '' ? undefined : values.pgStatStatements === 'true',
-        ...(Object.keys(databaseFlags).length > 0 ? { databaseFlags } : {}),
+        ...(!isMysql ? {
+          logMinDurationMs: logMinDurationText === '' ? undefined : signedWholeNumber(logMinDurationText),
+          pgStatStatements: values.pgStatStatements === '' ? undefined : values.pgStatStatements === 'true',
+          ...(Object.keys(databaseFlags).length > 0 ? { databaseFlags } : {}),
+        } : {}),
         ...(values.deletionProtection ? { deletionProtection: true } : { deletionProtection: false }),
         ...(values.readReplicas.length > 0
           ? {
@@ -391,7 +445,9 @@ interface DatabaseValidationContext {
   secretEnvNames?: ReadonlyMap<string, string>;
   region: string;
   minStorageGb?: number;
-  minPostgresMajor?: number;
+  minVersionMajor?: number;
+  /** An existing database's engine, which cannot change after creation. */
+  appliedEngine?: DatabaseEngine;
   /** An applied database: its tier, which it keeps even where this table says Cloud SQL does not offer it. */
   appliedTier?: string;
   knownExternalDatabaseIds?: ReadonlySet<string>;
@@ -441,8 +497,9 @@ export function validate(kind: ResourceKind, values: FormValues, databaseContext
       }
     }
   }
-  if ((kind === 'service' || kind === 'job') && values.cpuPreset === '1' && values.memoryPreset === '4Gi') {
-    return '4Gi of memory needs 2 vCPU. Choose 2 vCPU or less memory.';
+  if (kind === 'service' || kind === 'job') {
+    const sizingProblem = cpuMemoryProblem(values.cpuPreset, values.memoryPreset);
+    if (sizingProblem) return sizingProblem;
   }
   if ((kind === 'service' || kind === 'job') && values.externalDatabaseIds.length > 0) {
     if (values.externalDatabaseIds.length > 16) {
@@ -458,20 +515,27 @@ export function validate(kind: ResourceKind, values: FormValues, databaseContext
   if (kind === 'job' && values.schedule.trim()) {
     const problem = cronScheduleProblem(values.schedule);
     if (problem) return problem;
+    const timeZoneProblem = scheduleTimeZoneProblem(values.timeZone);
+    if (timeZoneProblem) return timeZoneProblem;
   }
   if (kind === 'database') {
-    const workMem = values.flagWorkMem.trim();
-    if (workMem !== '') {
-      const parsed = wholeNumber(workMem);
-      if (!/^[1-9][0-9]*$/.test(workMem) || !Number.isSafeInteger(parsed) || parsed < 64 || parsed > 2147483647) {
-        return 'Set work_mem to a whole number between 64 and 2147483647 KB.';
-      }
+    if (databaseContext?.appliedEngine && databaseContext.appliedEngine !== values.databaseEngine) {
+      return DATABASE_ENGINE_CHANGE_MESSAGE;
     }
-    const maintenanceWorkMem = values.flagMaintenanceWorkMem.trim();
-    if (maintenanceWorkMem !== '') {
-      const parsed = wholeNumber(maintenanceWorkMem);
-      if (!/^[1-9][0-9]*$/.test(maintenanceWorkMem) || !Number.isSafeInteger(parsed) || parsed < 1024 || parsed > 2147483647) {
-        return 'Set maintenance_work_mem to a whole number between 1024 and 2147483647 KB.';
+    if (values.databaseEngine === 'postgres') {
+      const workMem = values.flagWorkMem.trim();
+      if (workMem !== '') {
+        const parsed = wholeNumber(workMem);
+        if (!/^[1-9][0-9]*$/.test(workMem) || !Number.isSafeInteger(parsed) || parsed < 64 || parsed > 2147483647) {
+          return 'Set work_mem to a whole number between 64 and 2147483647 KB.';
+        }
+      }
+      const maintenanceWorkMem = values.flagMaintenanceWorkMem.trim();
+      if (maintenanceWorkMem !== '') {
+        const parsed = wholeNumber(maintenanceWorkMem);
+        if (!/^[1-9][0-9]*$/.test(maintenanceWorkMem) || !Number.isSafeInteger(parsed) || parsed < 1024 || parsed > 2147483647) {
+          return 'Set maintenance_work_mem to a whole number between 1024 and 2147483647 KB.';
+        }
       }
     }
     try {
@@ -485,9 +549,16 @@ export function validate(kind: ResourceKind, values: FormValues, databaseContext
       if (databaseContext?.minStorageGb !== undefined && parsed.storageGb < databaseContext.minStorageGb) {
         return 'Cloud SQL storage cannot be reduced.';
       }
-      const nextMajor = postgresMajorVersion(parsed.postgresVersion);
-      if (databaseContext?.minPostgresMajor !== undefined && nextMajor !== null && nextMajor < databaseContext.minPostgresMajor) {
-        return 'PostgreSQL major version cannot be downgraded.';
+      if (values.databaseEngine === 'mysql') {
+        const nextMajor = mysqlMajorVersion(parsed.mysqlVersion);
+        if (databaseContext?.minVersionMajor !== undefined && nextMajor !== null && nextMajor < databaseContext.minVersionMajor) {
+          return 'MySQL version cannot be downgraded.';
+        }
+      } else {
+        const nextMajor = postgresMajorVersion(parsed.postgresVersion);
+        if (databaseContext?.minVersionMajor !== undefined && nextMajor !== null && nextMajor < databaseContext.minVersionMajor) {
+          return 'PostgreSQL major version cannot be downgraded.';
+        }
       }
     } catch (error) {
       return errorMessage(error, 'Enter valid database settings.');
@@ -504,7 +575,7 @@ export const CREATE_DESCRIPTION: Record<ResourceKind, string> = {
   // Reached only from an AI agent's proposal without an image: New resource → Service opens Deploy.
   service: 'Creates the Cloud Run Service with a placeholder container. Put your code on it afterwards with Deploy on the service page.',
   job: 'A task that runs to completion on Cloud Run, on demand or on a schedule.',
-  database: 'Managed PostgreSQL on Cloud SQL, reachable only over private networking.',
+  database: 'Managed PostgreSQL or MySQL on Cloud SQL, reachable only over private networking.',
   secret: 'A versioned, sensitive value in Secret Manager for your Services and Jobs.',
   bucket: 'Object storage on Cloud Storage with public access blocked.',
 };

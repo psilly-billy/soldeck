@@ -52,7 +52,7 @@ run "kept_outside_settings" {
     databases = {
       main = {
         name                   = "main"
-        postgres_version       = "POSTGRES_16"
+        database_version       = "POSTGRES_16"
         tier                   = "small"
         storage_gb             = 10
         bound_workloads        = []
@@ -145,7 +145,7 @@ run "soldeck_flag_wins_over_unset_flag" {
     databases = {
       main = {
         name             = "main"
-        postgres_version = "POSTGRES_16"
+        database_version = "POSTGRES_16"
         tier             = "small"
         storage_gb       = 10
         bound_workloads  = []

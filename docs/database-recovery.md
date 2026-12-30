@@ -26,7 +26,7 @@ Every write to `/api/databases/[id]/logical-databases` or `/api/databases/[id]/u
 
 ## Password rotation and the cutover
 
-Rotating the password on a single PostgreSQL user can break new connections between the Cloud SQL password update and the moment workloads reload the new secret. Before changing Cloud SQL, Soldeck requires an explicit `cutoverStrategy` (`managed_maintenance` or `manual_maintenance`) and `maintenanceAcknowledged: true`. Cutover (switching workloads to the new password) runs in these stages:
+Rotating the password on a single database user can break new connections between the Cloud SQL password update and the moment workloads reload the new secret. Before changing Cloud SQL, Soldeck requires an explicit `cutoverStrategy` (`managed_maintenance` or `manual_maintenance`) and `maintenanceAcknowledged: true`. Cutover (switching workloads to the new password) runs in these stages:
 
 1. **Preflight & candidate publication (zero SQL calls)**:
    - Soldeck stages the new password in a change-scoped staging secret.

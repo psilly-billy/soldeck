@@ -12,6 +12,8 @@
  */
 import type { Pool } from 'pg';
 import type { AgentKeyRecord } from '../../../../packages/core/src/agent-keys';
+import { databaseEngine, databaseEngineLabel } from '../../../../packages/core/src/database-engines';
+import { jobScheduleTimeZone } from '../../../../packages/core/src/schedule-time-zones';
 import type { ServiceLogQuery, ServiceObservationTarget } from '../../../../packages/core/src/service-observability';
 
 /** What a read gives: the view, or a sentence for the agent (a refusal, not a failure of Soldeck). */
@@ -72,11 +74,17 @@ function settingsOf(kind: string, spec: Spec, withValues: boolean): Record<strin
     case 'job':
       return {
         cpu: text(spec.cpuPreset), memory: text(spec.memoryPreset), schedule: text(spec.schedule) ?? null,
+        // The zone the schedule's times are in: Etc/UTC unless the Job names another.
+        timeZone: text(spec.schedule) === undefined ? null : jobScheduleTimeZone(spec),
         maxRetries: whole(spec.maxRetries), taskTimeoutSeconds: whole(spec.taskTimeoutSeconds), variables: variables(spec.env, withValues),
       };
     case 'database':
+      // The engine, and the version under the field the spec names it by (a stored PostgreSQL view is unchanged but for the engine).
       return {
-        postgresVersion: text(spec.postgresVersion) ?? whole(spec.postgresVersion), tier: text(spec.tierPreset),
+        engine: databaseEngineLabel(databaseEngine(spec)),
+        ...(databaseEngine(spec) === 'mysql' ? { mysqlVersion: text(spec.mysqlVersion) }
+          : { postgresVersion: text(spec.postgresVersion) ?? whole(spec.postgresVersion) }),
+        tier: text(spec.tierPreset),
         storageGb: whole(spec.storageGb), availabilityType: text(spec.availabilityType),
         deletionProtection: flag(spec.deletionProtection), pointInTimeRecovery: flag(spec.pointInTimeRecovery),
       };

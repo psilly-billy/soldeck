@@ -150,11 +150,11 @@ const ALLOWED_PATHS = new Set([
       'requestTimeoutSeconds', 'minInstances', 'maxInstances', 'ingress', 'allowUnauthenticated', 'env', 'env[]',
       'env[].name', 'env[].value', 'invokers', 'invokers[]', 'ownUrlEnv', 'ownUrlEnv[]', 'cpuAlwaysAllocated', 'computeDriver',
       // job
-      'command', 'command[]', 'args', 'args[]', 'schedule', 'maxRetries', 'taskTimeoutSeconds',
+      'command', 'command[]', 'args', 'args[]', 'schedule', 'timeZone', 'maxRetries', 'taskTimeoutSeconds',
       // database
       'databaseFlags', 'databaseFlags.*', 'deletionProtection', 'readReplicas', 'readReplicas[]', 'readReplicas[].name',
       'readReplicas[].region', 'readReplicas[].tierPreset', 'readReplicas[].storageGb', 'readReplicas[].availabilityType',
-      'postgresVersion', 'tierPreset', 'storageGb', 'privateNetworking', 'boundWorkloads', 'boundWorkloads[]',
+      'postgresVersion', 'mysqlVersion', 'tierPreset', 'storageGb', 'privateNetworking', 'boundWorkloads', 'boundWorkloads[]',
       'availabilityType', 'preferredZone', 'backupEnabled', 'backupStartTime', 'backupRetention', 'backupRetentionCount',
       'pointInTimeRecovery', 'diskAutoresize', 'diskAutoresizeLimitGb', 'iamAuthEnabled', 'maxConnections',
       'logMinDurationMs', 'pgStatStatements',
@@ -246,7 +246,7 @@ function fullyPopulatedSource(): EnvironmentRecordsSource {
         id: '66666666-6666-4666-8666-666666666666', resourceType: 'job', name: 'migrate', computeDriver: 'cloud_run', status: 'pending',
         spec: {
           externalDatabaseIds: [], name: 'migrate', computeDriver: 'cloud_run', command: ['npm'], args: ['run', 'migrate'],
-          schedule: '0 * * * *', cpuPreset: '1', memoryPreset: '512Mi', env, maxRetries: 1, taskTimeoutSeconds: 600, ...junk,
+          schedule: '0 * * * *', timeZone: 'Europe/Berlin', cpuPreset: '1', memoryPreset: '512Mi', env, maxRetries: 1, taskTimeoutSeconds: 600, ...junk,
         },
         appliedSpec: null, adoption: null,
         deploymentSource: { sourceType: 'image_digest', image: 'europe-west1-docker.pkg.dev/p/r/i@sha256:abc', ...junk },
@@ -361,6 +361,11 @@ describe('the records copy format', () => {
       5: '93c0e47ab43f2c6ada0b9ae69c1d465851bcbb39f19cef72ab29c561d92d3744',
       // Topics (`topic`): their publishers, push targets and pullers.
       6: '8265874a8b5364cae8e1a21beddf1dc6da563de76eead4ea14db679dc8c0b044',
+      // A MySQL database's version (`mysqlVersion`).
+      7: '629bf2a6a6b47e548c644975012a901af9c13440f0cb01d795abc5deac0c00cd',
+      // A Job schedule's time zone (`timeZone`). Version 8 also brings the large and xlarge database
+      // sizes and the bigger CPU and memory sizes, which an older Soldeck could not rebuild.
+      8: '6bc7ab4616142db3cbbcdbf1340c0f3ac8b07d243bfc903febb83aed8b68fec5',
     };
     const digest = createHash('sha256').update(JSON.stringify({
       fields: environmentRecordsFieldPaths(), copy: [...ALLOWED_PATHS].sort(),
@@ -393,6 +398,19 @@ describe('the records copy format', () => {
     edited.resources[0].spec.token = SECRET;
     edited.extra = SECRET;
     expect(JSON.stringify(parseEnvironmentRecords(JSON.stringify(edited)))).not.toContain(SECRET);
+  });
+
+  test('a MySQL database keeps its version through the copy, and is still no PostgreSQL database when read back', () => {
+    const source = fullyPopulatedSource();
+    const database = source.resources.find(resource => resource.resourceType === 'database')! as { spec: Record<string, unknown>; appliedSpec: unknown };
+    const { postgresVersion: _postgres, databaseFlags: _flags, logMinDurationMs: _log, pgStatStatements: _pg, ...rest } = database.spec;
+    database.spec = { ...rest, mysqlVersion: 'MYSQL_8_4' };
+    database.appliedSpec = { ...rest, mysqlVersion: 'MYSQL_8_0' };
+    const read = parseEnvironmentRecords(serializeEnvironmentRecords(buildEnvironmentRecords(source)));
+    const copied = read.resources.find(resource => resource.type === 'database')!;
+    expect(copied.spec).toMatchObject({ mysqlVersion: 'MYSQL_8_4' });
+    expect(copied.spec).not.toHaveProperty('postgresVersion');
+    expect(copied.appliedSpec).toMatchObject({ mysqlVersion: 'MYSQL_8_0' });
   });
 
   test('reading refuses a newer format, a newer schema and anything that is not a copy, in a plain sentence', () => {

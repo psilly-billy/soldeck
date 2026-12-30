@@ -13,11 +13,16 @@ locals {
   environment_name      = "soldeck-${substr(sha256("${var.organization_id}/${var.environment_id}"), 0, 20)}"
   has_workloads         = length(var.services) + length(var.jobs) > 0
   has_databases         = length(var.databases) > 0
-  has_private_network = local.has_databases || anytrue(concat(
+  # Private services access (the peering Cloud SQL's private addresses come through) is needed only
+  # by databases and by workloads that reach an external database at its private address.
+  has_private_services_access = local.has_databases || anytrue(concat(
     [for service in values(var.services) : service.external_private_tcp],
     [for job in values(var.jobs) : job.external_private_tcp],
   ))
-  scheduled_jobs = { for id, job in var.jobs : id => job if job.schedule != null }
+  # The network and its subnet also carry the calls to Internal services ("Calls to Internal services" in main.tf).
+  # Once made, they stay until the environment is torn down (var.keep_private_network).
+  has_private_network = local.has_private_services_access || local.has_private_service_calls || var.keep_private_network
+  scheduled_jobs      = { for id, job in var.jobs : id => job if job.schedule != null }
 
   workloads = merge(
     {
@@ -135,11 +140,18 @@ locals {
     }
   ]...)
 
+  # The same machines as DATABASE_MACHINES in packages/core/src/cost-estimate.ts. Custom machines
+  # take the same names on PostgreSQL and MySQL.
   tiers = {
     micro  = "db-f1-micro"
     small  = "db-custom-1-3840"
     medium = "db-custom-2-7680"
+    large  = "db-custom-4-15360"
+    xlarge = "db-custom-8-30720"
   }
+
+  # The engine is named by the version: MYSQL_* is MySQL, everything else PostgreSQL.
+  database_mysql = { for db_id, db in var.databases : db_id => startswith(db.database_version, "MYSQL_") }
 
   database_read_replicas = merge([
     for db_id, db in var.databases : {
@@ -151,7 +163,8 @@ locals {
         primary_label            = lower(replace(db_id, "/[^a-zA-Z0-9_-]/", "-"))
         name                     = replica.name
         region                   = coalesce(replica.region, var.region)
-        postgres_version         = db.postgres_version
+        database_version         = db.database_version
+        mysql                    = local.database_mysql[db_id]
         tier                     = replica.tier
         storage_gb               = replica.storage_gb
         availability_type        = replica.availability_type
@@ -310,8 +323,10 @@ resource "google_cloud_run_v2_service" "services" {
       }
     }
 
+    # A service that calls an Internal service is attached too: private-ranges-only egress sends the
+    # private.googleapis.com addresses its run.app lookups get through the network ("Calls to Internal services" in main.tf).
     dynamic "vpc_access" {
-      for_each = (contains(local.database_workloads, each.value.name) || each.value.external_private_tcp) ? [1] : []
+      for_each = (contains(local.database_workloads, each.value.name) || each.value.external_private_tcp || contains(local.private_caller_ids, each.key)) ? [1] : []
       content {
         egress = "PRIVATE_RANGES_ONLY"
         network_interfaces {
@@ -333,7 +348,9 @@ resource "google_cloud_run_v2_service" "services" {
     }
   }
 
-  depends_on = [google_secret_manager_secret_iam_member.runtime]
+  # The run.app records come first, so a new caller of an Internal service never starts while its
+  # lookups still go to the internet.
+  depends_on = [google_secret_manager_secret_iam_member.runtime, google_dns_record_set.run_app, google_dns_record_set.run_app_wildcard]
 }
 
 # Public services: anyone on the internet may invoke them. Non-authoritative (iam_member), so it
@@ -507,7 +524,8 @@ resource "google_cloud_scheduler_job" "jobs" {
   region      = var.region
   description = local.ownership_description
   schedule    = each.value.schedule
-  time_zone   = "Etc/UTC"
+  # Null for every job saved before a time zone could be chosen: those keep Etc/UTC.
+  time_zone = coalesce(each.value.time_zone, "Etc/UTC")
 
   http_target {
     http_method = "POST"
@@ -528,6 +546,8 @@ resource "google_compute_network" "private" {
   auto_create_subnetworks = false
 }
 
+# Private Google Access also lets a caller of an Internal service reach run.app at the
+# private.googleapis.com addresses ("Calls to Internal services" in main.tf).
 resource "google_compute_subnetwork" "private" {
   count                    = local.has_private_network ? 1 : 0
   name                     = local.environment_name
@@ -539,7 +559,7 @@ resource "google_compute_subnetwork" "private" {
 }
 
 resource "google_compute_global_address" "private_services" {
-  count         = local.has_private_network ? 1 : 0
+  count         = local.has_private_services_access ? 1 : 0
   name          = local.environment_name
   description   = local.ownership_description
   labels        = local.labels
@@ -550,7 +570,7 @@ resource "google_compute_global_address" "private_services" {
 }
 
 resource "google_service_networking_connection" "private_services" {
-  count                   = local.has_private_network ? 1 : 0
+  count                   = local.has_private_services_access ? 1 : 0
   network                 = google_compute_network.private[0].id
   service                 = "servicenetworking.googleapis.com"
   reserved_peering_ranges = [google_compute_global_address.private_services[0].name]
@@ -560,7 +580,7 @@ resource "google_sql_database_instance" "databases" {
   for_each            = var.databases
   name                = each.value.name
   region              = var.region
-  database_version    = each.value.postgres_version
+  database_version    = each.value.database_version
   deletion_protection = var.database_deletion_protection || each.value.deletion_protection
 
   settings {
@@ -573,10 +593,12 @@ resource "google_sql_database_instance" "databases" {
     deletion_protection_enabled = var.database_deletion_protection || each.value.deletion_protection
     user_labels                 = local.labels
 
+    # MySQL recovers to a point in time from its binary log; the provider refuses the other engine's switch.
     backup_configuration {
       enabled                        = each.value.backup_enabled
       start_time                     = each.value.backup_enabled ? each.value.backup_start_time : null
-      point_in_time_recovery_enabled = each.value.point_in_time_recovery
+      point_in_time_recovery_enabled = local.database_mysql[each.key] ? null : each.value.point_in_time_recovery
+      binary_log_enabled             = local.database_mysql[each.key] ? each.value.point_in_time_recovery : null
       transaction_log_retention_days = each.value.point_in_time_recovery ? min(each.value.backup_retention_count, 7) : null
 
       dynamic "backup_retention_settings" {
@@ -599,7 +621,9 @@ resource "google_sql_database_instance" "databases" {
     dynamic "database_flags" {
       for_each = merge(each.value.kept_flags, {
         for name, value in merge(each.value.database_flags, {
-          "cloudsql.iam_authentication" = each.value.iam_auth_enabled ? "on" : null
+          # MySQL spells the IAM login flag with an underscore. The PostgreSQL-only flags below are refused for MySQL (variables.tf).
+          "cloudsql.iam_authentication" = !local.database_mysql[each.key] && each.value.iam_auth_enabled ? "on" : null
+          "cloudsql_iam_authentication" = local.database_mysql[each.key] && each.value.iam_auth_enabled ? "on" : null
           "max_connections"             = each.value.max_connections == null ? null : tostring(each.value.max_connections)
           "log_min_duration_statement"  = each.value.log_min_duration_ms == null ? null : tostring(each.value.log_min_duration_ms)
           "pg_stat_statements.track"    = each.value.pg_stat_statements == null ? null : (each.value.pg_stat_statements ? "top" : "none")
@@ -635,7 +659,7 @@ resource "google_sql_database_instance" "read_replicas" {
   name                 = each.value.name
   master_instance_name = google_sql_database_instance.databases[each.value.primary_id].name
   region               = each.value.region
-  database_version     = each.value.postgres_version
+  database_version     = each.value.database_version
   deletion_protection  = var.database_deletion_protection || each.value.deletion_protection
 
   settings {
@@ -654,7 +678,9 @@ resource "google_sql_database_instance" "read_replicas" {
     dynamic "database_flags" {
       for_each = merge(each.value.kept_flags, {
         for name, value in merge(each.value.database_flags, {
-          "cloudsql.iam_authentication" = each.value.iam_auth_enabled ? "on" : null
+          # MySQL spells the IAM login flag with an underscore. The PostgreSQL-only flags below are refused for MySQL (variables.tf).
+          "cloudsql.iam_authentication" = !each.value.mysql && each.value.iam_auth_enabled ? "on" : null
+          "cloudsql_iam_authentication" = each.value.mysql && each.value.iam_auth_enabled ? "on" : null
           "max_connections"             = each.value.max_connections == null ? null : tostring(each.value.max_connections)
           "log_min_duration_statement"  = each.value.log_min_duration_ms == null ? null : tostring(each.value.log_min_duration_ms)
           "pg_stat_statements.track"    = each.value.pg_stat_statements == null ? null : (each.value.pg_stat_statements ? "top" : "none")
@@ -933,4 +959,63 @@ resource "google_dns_record_set" "lb" {
   type         = "A"
   ttl          = 300
   rrdatas      = [google_compute_global_address.lb[0].address]
+}
+
+# ---------------------------------------------------------------------------------------------------
+# Calls to Internal services. A service named in the invokers of a service with internal ingress is
+# attached to the environment's private network (Direct VPC egress, private-ranges-only, main.tf),
+# whose subnet has Private Google Access. A private Cloud DNS zone for run.app, visible only on that
+# network, answers every run.app name with the private.googleapis.com addresses, which
+# private-ranges-only egress sends through the network, so Cloud Run counts the request as internal
+# and the caller's other internet traffic still leaves directly. Records as Google's "Configure
+# Private Google Access" page sets them for run.app: A records at the apex, a CNAME for the rest. No
+# AAAA record: the subnet has no IPv6 range, and Google says IPv4 reaches the same services.
+# packages/core/src/private-service-calls.ts explains the choice.
+# ---------------------------------------------------------------------------------------------------
+
+locals {
+  # Invoker grants on a service with internal ingress, keyed as service_invoker_bindings (main.tf).
+  private_call_bindings = {
+    for key, binding in local.service_invoker_bindings : key => binding
+    if var.services[binding.service_id].ingress != "public"
+  }
+  # Ids of the services that call an Internal service: each gets Direct VPC egress (main.tf).
+  private_caller_ids        = toset([for binding in values(local.private_call_bindings) : binding.caller_id])
+  has_private_service_calls = length(local.private_call_bindings) > 0
+
+  # private.googleapis.com, 199.36.153.8/30.
+  private_google_access_addresses = ["199.36.153.8", "199.36.153.9", "199.36.153.10", "199.36.153.11"]
+}
+
+resource "google_dns_managed_zone" "run_app" {
+  count       = local.has_private_service_calls ? 1 : 0
+  name        = "${local.environment_name}-run-app"
+  dns_name    = "run.app."
+  description = local.ownership_description
+  labels      = local.labels
+  visibility  = "private"
+
+  private_visibility_config {
+    networks {
+      network_url = google_compute_network.private[0].id
+    }
+  }
+}
+
+resource "google_dns_record_set" "run_app" {
+  count        = local.has_private_service_calls ? 1 : 0
+  managed_zone = google_dns_managed_zone.run_app[0].name
+  name         = "run.app."
+  type         = "A"
+  ttl          = 300
+  rrdatas      = local.private_google_access_addresses
+}
+
+resource "google_dns_record_set" "run_app_wildcard" {
+  count        = local.has_private_service_calls ? 1 : 0
+  managed_zone = google_dns_managed_zone.run_app[0].name
+  name         = "*.run.app."
+  type         = "CNAME"
+  ttl          = 300
+  rrdatas      = ["run.app."]
 }

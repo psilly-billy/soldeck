@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import type { CloudSqlOperationHandle, CloudSqlOperationSnapshot } from '../../../core/src/operations';
 import {
+  connectionUrlTemplate,
   DatabaseAdminError,
   DatabaseAdminProviderError,
   type AdminMutationKind,
@@ -18,6 +19,7 @@ import {
   type DatabaseUser,
   type LogicalDatabase,
 } from '../../../core/src/database-admin';
+import type { DatabaseEngine } from '../../../core/src/database-engines';
 import {
   constantTimeEqualsSecret,
   expectedSecretLabels,
@@ -64,7 +66,7 @@ export class FakeDatabaseAdminAdapter implements DatabaseAdminPort {
         if ((await this.listUsers(t)).some(user => user.name === mutation.user.name)) await this.updatePassword();
         else await this.createUser(t, mutation.user);
         break;
-      case 'delete_user': await this.deleteUser(t, mutation.name); break;
+      case 'delete_user': await this.deleteUser(t, mutation.name, mutation.host); break;
       case 'rotate_password':
         if (!(await this.listUsers(t)).some(user => user.name === mutation.name)) throw new DatabaseAdminProviderError(true);
         await this.updatePassword(); break;
@@ -208,8 +210,10 @@ export class FakeDatabaseAdminAdapter implements DatabaseAdminPort {
   private readonly users = new Map<string, DatabaseUser[]>();
   private readonly secrets = new Map<string, { labels?: Record<string, string>; version: number }>();
   private readonly privateIp: string | null;
-  constructor(options: { privateIp?: string | null } = {}) {
+  /** `engines`: the engine of a database by id, for a test that starts with a queued change. */
+  constructor(options: { privateIp?: string | null; engines?: Record<string, DatabaseEngine> } = {}) {
     this.privateIp = options.privateIp === undefined ? '10.0.0.2' : options.privateIp;
+    for (const [id, engine] of Object.entries(options.engines ?? {})) this.engines.set(id, engine);
   }
   seedSecret(projectId: string, secretId: string, labels?: Record<string, string>, version = 0) {
     this.secrets.set(`${projectId}/${secretId}`, {
@@ -221,18 +225,35 @@ export class FakeDatabaseAdminAdapter implements DatabaseAdminPort {
     const entry = this.secrets.get(`${projectId}/${secretId}`);
     return entry ? { labels: entry.labels ? { ...entry.labels } : undefined, version: entry.version } : undefined;
   }
+  /**
+   * A target resolved from the records says its engine (database-targets.ts). The worker's target of
+   * a queued change does not, so the fake keeps the engine it last saw per database; one it never saw
+   * is PostgreSQL unless the constructor named it.
+   */
+  private readonly engines = new Map<string, DatabaseEngine | null>();
+  private mysql(t: DatabaseTarget) {
+    if (t.engine !== undefined) this.engines.set(t.id, t.engine);
+    return this.engines.get(t.id) === 'mysql';
+  }
   async details(t: DatabaseTarget): Promise<DatabaseDetails> {
+    const engine = this.mysql(t) ? 'mysql' : 'postgres';
     return { connectionName: `${t.projectId}:${t.region}:${t.name}`, privateIp: this.privateIp, publicIp: null,
       state: 'RUNNABLE', activationPolicy: 'ALWAYS', availabilityType: 'ZONAL', gceZone: `${t.region}-b`,
-      databaseVersion: 'POSTGRES_16', tier: 'db-f1-micro', diskSizeGb: 10, diskAutoresize: true,
+      databaseVersion: engine === 'mysql' ? 'MYSQL_8_4' : 'POSTGRES_16', tier: 'db-f1-micro', diskSizeGb: 10, diskAutoresize: true,
       backupEnabled: true, pointInTimeRecovery: false, iamAuthEnabled: true, serviceAccountEmailAddress: null,
       cloudSqlProxyCommand: `cloud-sql-proxy ${t.projectId}:${t.region}:${t.name} --private-ip`,
-      connectionUrlTemplate: 'postgresql://<USER>:<PASSWORD>@127.0.0.1:5432/<DATABASE>',
-      directPrivateConnectionUrlTemplate: formatDirectPrivateConnectionUrl(this.privateIp),
+      connectionUrlTemplate: connectionUrlTemplate(engine),
+      directPrivateConnectionUrlTemplate: formatDirectPrivateConnectionUrl(this.privateIp, engine),
       sslMode: 'ENCRYPTED_ONLY',
-      requireSsl: true };
+      requireSsl: true,
+      engine };
   }
-  async listDatabases(t: DatabaseTarget) { return structuredClone(this.databases.get(t.id) ?? [{ name: 'postgres' }]); }
+  /** What a new instance lists, as Cloud SQL shows it: MySQL's system schemas, or PostgreSQL's `postgres`. */
+  async listDatabases(t: DatabaseTarget) {
+    return structuredClone(this.databases.get(t.id) ?? (this.mysql(t)
+      ? ['information_schema', 'mysql', 'performance_schema', 'sys'].map(name => ({ name, charset: 'utf8mb3', collation: 'utf8mb3_general_ci' }))
+      : [{ name: 'postgres' }]));
+  }
   async createDatabase(t: DatabaseTarget, name: string, charset?: string, collation?: string) {
     this.databases.set(t.id, [
       ...await this.listDatabases(t),
@@ -240,9 +261,23 @@ export class FakeDatabaseAdminAdapter implements DatabaseAdminPort {
     ]);
   }
   async deleteDatabase(t: DatabaseTarget, name: string) { this.databases.set(t.id, (await this.listDatabases(t)).filter(d => d.name !== name)); }
-  async listUsers(t: DatabaseTarget) { return structuredClone(this.users.get(t.id) ?? [{ name: 'postgres', type: 'BUILT_IN' as const }]); }
-  async createUser(t: DatabaseTarget, user: DatabaseUser) { this.users.set(t.id, [...await this.listUsers(t), { name: user.name, type: user.type }]); }
-  async deleteUser(t: DatabaseTarget, name: string) { this.users.set(t.id, (await this.listUsers(t)).filter(u => u.name !== name)); }
+  async listUsers(t: DatabaseTarget): Promise<DatabaseUser[]> {
+    return structuredClone(this.users.get(t.id) ?? (this.mysql(t)
+      ? [{ name: 'root', type: 'BUILT_IN' as const, host: '%' }] : [{ name: 'postgres', type: 'BUILT_IN' as const }]));
+  }
+  /**
+   * As Cloud SQL stores it: a MySQL user has a host (`%` for an IAM principal), and an IAM principal
+   * created from its email is listed by the part before `@`.
+   */
+  async createUser(t: DatabaseTarget, user: DatabaseUser) {
+    const mysql = this.mysql(t);
+    const name = mysql && user.type !== 'BUILT_IN' ? user.name.replace(/@.*$/, '') : user.name;
+    const host = user.host ?? (mysql && user.type !== 'BUILT_IN' ? '%' : undefined);
+    this.users.set(t.id, [...await this.listUsers(t), { name, type: user.type, ...(host === undefined ? {} : { host }) }]);
+  }
+  async deleteUser(t: DatabaseTarget, name: string, host?: string) {
+    this.users.set(t.id, (await this.listUsers(t)).filter(u => u.name !== name || (host !== undefined && u.host !== host)));
+  }
   async updatePassword() { /* Credentials deliberately never retained. */ }
   async savePassword(t: DatabaseTarget, secretId: string, _password: string, confirmation?: unknown): Promise<string> {
     /* Credentials deliberately never retained. */

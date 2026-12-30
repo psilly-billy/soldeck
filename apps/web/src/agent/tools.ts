@@ -15,6 +15,7 @@
 import { inspect } from 'node:util';
 import type { Pool } from 'pg';
 import type { AgentKeyRecord } from '../../../../packages/core/src/agent-keys';
+import { cpuPresets, memoryPresets, memoryPresetsFor } from '../../../../packages/core/src/managed-resources';
 import { currentRequestId } from '../api-route';
 import type { AgentToolListing, CallToolResult, McpServer } from './mcp';
 import { getEnvironment, getServiceLogs, listEnvironments, MAX_LOG_LINES, type ReadLogs, type ReadOutcome, type ReadScope } from './read-views';
@@ -43,6 +44,9 @@ const ENVIRONMENT_ID = { type: 'string', description: 'The id of an environment,
 const PROPOSAL_ID = { type: 'object', properties: { proposalId: { type: 'string', description: 'The id the propose tool gave.' } }, required: ['proposalId'], additionalProperties: false };
 const NOTE = { type: 'string', maxLength: AGENT_MAX_NOTE, description: 'Why, in a few plain sentences. Shown to the person as your own words.' };
 const PROPOSES = { readOnlyHint: false, destructiveHint: false, openWorldHint: false } as const;
+/** The CPU and memory pairs Cloud Run takes, in words, from the one rule (`memoryPresetsFor`). */
+const CPU_MEMORY_PAIRS = 'Allowed pairs: ' + cpuPresets
+  .map(cpu => `${cpu} CPU${cpu === '1' ? '' : 's'} with ${memoryPresetsFor(cpu).join(', ')}`).join('; ') + '.';
 const LIMITS = `At most ${AGENT_PROPOSAL_WAITING_LIMIT} waiting proposals per key and ${AGENT_PROPOSAL_HOURLY_LIMIT} an hour, counted over every kind of proposal.`;
 
 export const AGENT_TOOLS: readonly AgentTool[] = [
@@ -99,12 +103,12 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
       properties: {
         environmentId: ENVIRONMENT_ID,
         serviceName: { type: 'string', description: 'The service to change, or the name of a new one (lowercase letters, digits, hyphens).' },
-        cpu: { type: 'string', enum: ['1', '2'] },
-        memory: { type: 'string', enum: ['512Mi', '1Gi', '2Gi', '4Gi'], description: '4Gi needs 2 CPUs.' },
+        cpu: { type: 'string', enum: [...cpuPresets], description: CPU_MEMORY_PAIRS },
+        memory: { type: 'string', enum: [...memoryPresets], description: CPU_MEMORY_PAIRS },
         minInstances: { type: 'integer', minimum: 0, maximum: AGENT_MAX_MIN_INSTANCES },
         maxInstances: { type: 'integer', minimum: 1, maximum: AGENT_MAX_INSTANCES },
         port: { type: 'integer', minimum: 1, maximum: 65535 },
-        ingress: { type: 'string', enum: ['public', 'private'], description: 'public: reachable from the internet, but only by callers with Google Cloud permission (only the person can let anyone call it without signing in); private: from inside the project only.' },
+        ingress: { type: 'string', enum: ['public', 'private'], description: 'public: reachable from the internet, but only by callers with Google Cloud permission (only the person can let anyone call it without signing in); private: from inside the project only (services allowed to call it then reach it through the environment\'s private network, which adds a private DNS zone).' },
         variables: {
           type: 'object', additionalProperties: { type: 'string', maxLength: AGENT_MAX_VARIABLE_VALUE }, maxProperties: AGENT_MAX_VARIABLES,
           description: 'Plain variables to set or add, name to value. Never secrets: the person sees every value.',

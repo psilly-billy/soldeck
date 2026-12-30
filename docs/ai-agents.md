@@ -208,7 +208,7 @@ A `propose_service` proposal may hold only these fields (any other field is refu
 | Field | Allowed values |
 |---|---|
 | `serviceName` | 1 to 48 lowercase letters, numbers or hyphens, starting with a letter and ending with a letter or number. |
-| `cpu`, `memory` | `cpu`: `1` or `2`. `memory`: `512Mi`, `1Gi`, `2Gi` or `4Gi` (`4Gi` requires 2 CPUs). |
+| `cpu`, `memory` | `cpu`: `1`, `2`, `4` or `8`. `memory`: `512Mi`, `1Gi`, `2Gi`, `4Gi`, `8Gi`, `16Gi` or `32Gi` (`1` allows `512Mi` to `2Gi`, `2` allows `512Mi` to `8Gi`, `4` allows `2Gi` to `16Gi`, `8` allows `4Gi` to `32Gi`). |
 | `minInstances`, `maxInstances` | `minInstances`: `0` to `2`. `maxInstances`: `1` to `10`. (You can still choose higher values in the form.) |
 | `port` | Whole number from `1` to `65535`. |
 | `ingress` | Who can reach the service: `public` (from the internet, callers need Google Cloud permission; **Authenticated** in the form) or `private` (**Internal**, inside the project's network only). Cannot set **Public** (open without sign-in). |

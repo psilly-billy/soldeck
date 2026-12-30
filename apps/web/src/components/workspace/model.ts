@@ -21,9 +21,9 @@ import {
 } from '../../lib/status';
 
 // Value exports must come from the leaf modules: the `@soldeck/core` barrel pulls in node:crypto.
-export { cpuPresets, memoryPresets } from '../../../../../packages/core/src/managed-resources';
+export { cpuMemoryProblem, cpuPresets, memoryPresets, memoryPresetsFor, type CpuPreset, type MemoryPreset } from '../../../../../packages/core/src/managed-resources';
 import { undoesOutsideChanges } from '../../../../../packages/core/src/managed-resources';
-export { bucketStorageClasses, databaseTiers } from '../../../../../packages/core/src/managed-extras';
+export { bucketStorageClasses, databaseTiers, replicaTiers } from '../../../../../packages/core/src/managed-extras';
 
 export type ResourceKind = 'service' | 'job' | 'database' | 'secret' | 'bucket' | 'topic' | 'schedule';
 /** Kinds Soldeck can create and change. A `schedule` (a Cloud Scheduler job made outside Soldeck) is only listed and deleted. */

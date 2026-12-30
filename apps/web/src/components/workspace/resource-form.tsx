@@ -1,11 +1,21 @@
 'use client';
 
-import { useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { LoaderCircle, ShieldCheck, Workflow } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
+import {
+  DATABASE_ENGINES,
+  DATABASE_ENGINE_CHANGE_MESSAGE,
+  DATABASE_VERSION_OPTIONS,
+  DEFAULT_DATABASE_VERSIONS,
+  databaseEngine,
+  databaseEngineLabel,
+  databaseVersionLabel,
+  mysqlMajorVersion,
+} from '../../../../../packages/core/src/database-engines';
 import {
   postgresMajorVersion,
   secretNameProblem,
@@ -17,6 +27,8 @@ import {
   bucketEditRisks, jobEditRisks, sameManagedSpec, type EditRisk,
 } from '../../../../../packages/core/src/managed-edits';
 import { serviceUrlEnvVarName } from '../../../../../packages/core/src/managed-resources';
+import { PRIVATE_CALLS_NOTE, serviceCallsArePrivate } from '../../../../../packages/core/src/private-service-calls';
+import { DEFAULT_SCHEDULE_TIME_ZONE, scheduleTimeZones } from '../../../../../packages/core/src/schedule-time-zones';
 import { databaseTiersIn } from '../../../../../packages/core/src/cloud-sql-tiers';
 import { useProjectAccess } from '@/components/project-access';
 import { BucketSettingsFields, EditRiskConfirmations, JobRunSettingsFields, type SetField } from './job-bucket-fields';
@@ -28,6 +40,7 @@ import {
   cpuPresets,
   databaseTiers,
   memoryPresets,
+  memoryPresetsFor,
 } from './model';
 import { Field, InlineAlert, KindIcon } from './primitives';
 import { CostEstimatePanel } from './cost-estimate-panel';
@@ -37,12 +50,13 @@ import { ServiceDomainFields, domainsGate } from '@/components/services/service-
 import {
   PUBLIC_ACCESS_STATEMENT, exposureFromSpec, publicExposureGate, turnsPublicOn,
 } from '@/components/services/service-exposure';
-import { postgresLabel, specList, specNumber, storageClassLabel } from './resource-list';
+import { specList, specNumber, specText, storageClassLabel } from './resource-list';
 import { resolveBoundWorkloads } from './bound-workloads-model';
 import { useWorkspace, type ResourceFormState } from './workspace-context';
 import {
   initialValues, parseJobOrBucket, type FormValues, formDomains, wholeNumber, validate, buildSpec, pick, CREATE_DESCRIPTION,
-  NAME_PATTERN_ATTRIBUTE, PLACEHOLDER, CRON_PATTERN_ATTRIBUTE, POSTGRES_VERSIONS, TIER_DETAIL, BINDING_HINT,
+  NAME_PATTERN_ATTRIBUTE, PLACEHOLDER, CRON_PATTERN_ATTRIBUTE, TIER_DETAIL, BINDING_HINT,
+  nearestMemoryPreset, memoryHintForCpu, formatOptionList,
 } from './resource-form-model';
 import {
   type WorkloadOption, type ExternalDatabaseOption, ExternalDatabaseBindings, BoundWorkloads,
@@ -149,9 +163,20 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
   const callerOptions = [...callers.values()].sort((a, b) => a.name.localeCompare(b.name));
   // Allowing a service to call this one is an IAM grant on this service, as Public is.
   const callersReason = publicExposureGate(gate);
-  // Each newly chosen caller gets a new variable, so it changes too (a new revision, which the preview describes).
-  const addedCallers = values.exposure === 'internal' ? []
-    : values.invokers.filter(caller => !initialInvokers.includes(caller) && callers.get(caller)?.kind === 'service');
+  // Services that call an Internal service reach it through the environment's private network.
+  const privateCalls = kind === 'service' && serviceCallsArePrivate({
+    ingress: values.exposure === 'internal' ? 'private' : 'public',
+    invokers: values.invokers,
+  });
+  // Each newly chosen caller gets a new variable (and, for an Internal service, connects to the
+  // private network), so it changes too (a new revision, which the preview describes).
+  const addedCallers = values.invokers.filter(
+    caller => !initialInvokers.includes(caller) && callers.get(caller)?.kind === 'service',
+  );
+  // Existing callers whose private network connection changes when this service switches to or from Internal.
+  const networkChangedCallers = initialExposure !== null && (initialExposure === 'internal') !== (values.exposure === 'internal')
+    ? values.invokers.filter(caller => initialInvokers.includes(caller) && callers.get(caller)?.kind === 'service')
+    : [];
 
   // External databases on the active Cloud Target plus any retained unresolved selections.
   const [initiallyBoundExternal] = useState(values.externalDatabaseIds);
@@ -159,10 +184,12 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
   const knownExternalDatabaseIds = new Set<string>();
   for (const item of external) {
     if (item.resourceType === 'database' && item.cloudTargetId === target.id && !externalDatabasesMap.has(item.id)) {
+      const version = specText(item.metadata?.databaseVersion);
       externalDatabasesMap.set(item.id, {
         id: item.id,
         name: item.nativeName,
         region: item.region,
+        ...(version ? { version: databaseVersionLabel(version) } : {}),
         resolved: true,
       });
       knownExternalDatabaseIds.add(item.id);
@@ -198,7 +225,12 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
   const appliedDatabase = resource?.managed?.appliedSpec ?? resource?.managed?.spec;
   const minStorageGb = editingProvisionedDatabase
     ? Math.max(specNumber(appliedDatabase?.storageGb) ?? 10, liveDatabaseStates[resource.id]?.diskSizeGb ?? 10) : undefined;
-  const minPostgresMajor = editingProvisionedDatabase ? postgresMajorVersion(appliedDatabase?.postgresVersion) ?? undefined : undefined;
+  const appliedEngine = editing && kind === 'database' ? databaseEngine(appliedDatabase) : undefined;
+  const minVersionMajor = editingProvisionedDatabase
+    ? (appliedEngine === 'mysql'
+      ? mysqlMajorVersion(appliedDatabase?.mysqlVersion)
+      : postgresMajorVersion(appliedDatabase?.postgresVersion)) ?? undefined
+    : undefined;
   // Tiers Cloud SQL offers in the region (a stored database keeps its own tier).
   const appliedTier = editingProvisionedDatabase && typeof appliedDatabase?.tierPreset === 'string' ? appliedDatabase.tierPreset : undefined;
   const offeredTiers = databaseTiersIn(target.defaultRegion);
@@ -219,7 +251,7 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
       kind,
       values,
       kind === 'database'
-        ? { region: target.defaultRegion, minStorageGb, minPostgresMajor, appliedTier }
+        ? { region: target.defaultRegion, minStorageGb, minVersionMajor, appliedEngine, appliedTier }
         : kind === 'service' || kind === 'job'
           ? { region: target.defaultRegion, knownExternalDatabaseIds, secretEnvNames: kind === 'service' ? boundSecretEnvNames : undefined }
           : undefined,
@@ -294,6 +326,16 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
           ? '3 to 48 lowercase letters, numbers or hyphens, starting with a letter. Bucket names are shared across all of Google Cloud, so pick a unique one.'
           : 'Up to 48 lowercase letters, numbers or hyphens, starting with a letter.';
 
+  const allowedMemory = memoryPresetsFor(values.cpuPreset);
+  const hasSchedule = values.schedule.trim() !== '';
+  const timeZoneOptions = useMemo(() => {
+    const zones = scheduleTimeZones().filter(zone => zone !== DEFAULT_SCHEDULE_TIME_ZONE);
+    if (values.timeZone && values.timeZone !== DEFAULT_SCHEDULE_TIME_ZONE && !zones.includes(values.timeZone)) {
+      return [values.timeZone, ...zones];
+    }
+    return zones;
+  }, [values.timeZone]);
+
   const sizing = (
     <>
       <Field label="CPU">
@@ -304,21 +346,20 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
             setValues(current => ({
               ...current,
               cpuPreset,
-              // 1 vCPU cannot be combined with 4Gi.
-              memoryPreset: cpuPreset === '1' && current.memoryPreset === '4Gi' ? '2Gi' : current.memoryPreset,
+              memoryPreset: nearestMemoryPreset(cpuPreset, current.memoryPreset),
             }));
           }}
         >
           {cpuPresets.map(cpu => <NativeSelectOption key={cpu} value={cpu}>{cpu} vCPU</NativeSelectOption>)}
         </NativeSelect>
       </Field>
-      <Field label="Memory" hint={values.cpuPreset === '1' ? '4Gi needs 2 vCPU.' : undefined}>
+      <Field label="Memory" hint={memoryHintForCpu(values.cpuPreset)}>
         <NativeSelect
           value={values.memoryPreset}
           onChange={event => set('memoryPreset', pick(event.target.value, memoryPresets, '512Mi'))}
         >
           {memoryPresets.map(memory => (
-            <NativeSelectOption key={memory} value={memory} disabled={memory === '4Gi' && values.cpuPreset === '1'}>
+            <NativeSelectOption key={memory} value={memory} disabled={!allowedMemory.includes(memory)}>
               {memory}
             </NativeSelectOption>
           ))}
@@ -450,37 +491,41 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
                   onChange={ids => set('externalDatabaseIds', ids)}
                   disabled={submitting}
                 />
-                {values.exposure === 'internal' ? (
-                  <p className="text-xs leading-relaxed text-muted-foreground sm:col-span-2" data-testid="invokers-internal">
-                    Other services cannot call an Internal service: it accepts requests only from the project&apos;s network.
-                    Choose Authenticated to let services of this environment call it.
+                <BoundWorkloads
+                  label="Services that may call it"
+                  options={callerOptions}
+                  selected={values.invokers}
+                  onChange={names => set('invokers', names)}
+                  hint={callersReason
+                    ? <span data-testid="invokers-denied">{callersReason}</span>
+                    : <>Each one may call this service: its service account gets the Cloud Run invoker role on this service only. It finds the address in <span className="font-mono">{serviceUrlEnvVarName(values.name || 'name')}</span> and sends a Google ID token for that address.</>}
+                  empty="There are no other services in this environment yet."
+                  disabled={submitting || callersReason !== null}
+                />
+                {privateCalls && (
+                  <p className="text-xs leading-relaxed text-muted-foreground sm:col-span-2" data-testid="invokers-private-note">
+                    {PRIVATE_CALLS_NOTE}
                   </p>
-                ) : (
-                  <>
-                    <BoundWorkloads
-                      label="Services that may call it"
-                      options={callerOptions}
-                      selected={values.invokers}
-                      onChange={names => set('invokers', names)}
-                      hint={callersReason
-                        ? <span data-testid="invokers-denied">{callersReason}</span>
-                        : <>Each one may call this service: its service account gets the Cloud Run invoker role on this service only. It finds the address in <span className="font-mono">{serviceUrlEnvVarName(values.name || 'name')}</span> and sends a Google ID token for that address.</>}
-                      empty="There are no other services in this environment yet."
-                      disabled={submitting || callersReason !== null}
-                    />
-                    {addedCallers.length > 0 && (
-                      <p className="text-xs leading-relaxed text-muted-foreground sm:col-span-2" role="status" data-testid="invokers-traffic-warning">
-                        {addedCallers.map(caller => (
-                          <span key={caller} className="block">
-                            Service <span className="font-mono">{caller}</span> gets the variable{' '}
-                            <span className="font-mono">{serviceUrlEnvVarName(values.name || 'name')}</span>, so this change gives it a new
-                            revision too. Once that revision is ready it gets the traffic, like a deploy of the same image; the preview
-                            says when it stays where it is instead.
-                          </span>
-                        ))}
-                      </p>
-                    )}
-                  </>
+                )}
+                {(addedCallers.length > 0 || networkChangedCallers.length > 0) && (
+                  <p className="text-xs leading-relaxed text-muted-foreground sm:col-span-2" role="status" data-testid="invokers-traffic-warning">
+                    {addedCallers.map(caller => (
+                      <span key={caller} className="block">
+                        Service <span className="font-mono">{caller}</span> gets the variable{' '}
+                        <span className="font-mono">{serviceUrlEnvVarName(values.name || 'name')}</span>
+                        {values.exposure === 'internal' ? ' and connects to the private network' : ''}, so this change gives it a new
+                        revision too. Once that revision is ready it gets the traffic, like a deploy of the same image; the preview
+                        says when it stays where it is instead.
+                      </span>
+                    ))}
+                    {networkChangedCallers.map(caller => (
+                      <span key={caller} className="block">
+                        Service <span className="font-mono">{caller}</span>&apos;s private network connection changes, so this change gives it a new
+                        revision too. Once that revision is ready it gets the traffic, like a deploy of the same image; the preview
+                        says when it stays where it is instead.
+                      </span>
+                    ))}
+                  </p>
                 )}
                 <ServiceDomainFields
                   domains={values.domains}
@@ -530,8 +575,8 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
                 <Field
                   label="Schedule"
                   optional
-                  hint="Five-field cron in UTC, such as 0 2 * * * for every day at 02:00. Leave blank to run on demand only."
-                  className="sm:col-span-2"
+                  hint="Five-field cron, such as 0 2 * * * for every day at 02:00. Leave blank to run on demand only."
+                  className={hasSchedule ? undefined : 'sm:col-span-2'}
                 >
                   <Input
                     value={values.schedule}
@@ -544,6 +589,23 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
                     className={MONO_INPUT}
                   />
                 </Field>
+                {hasSchedule && (
+                  <Field
+                    label="Time zone"
+                    hint="Wall-clock time for the schedule, including daylight saving."
+                  >
+                    <NativeSelect
+                      value={values.timeZone}
+                      disabled={submitting}
+                      onChange={event => set('timeZone', event.target.value)}
+                    >
+                      <NativeSelectOption value={DEFAULT_SCHEDULE_TIME_ZONE}>UTC</NativeSelectOption>
+                      {timeZoneOptions.map(zone => (
+                        <NativeSelectOption key={zone} value={zone}>{zone}</NativeSelectOption>
+                      ))}
+                    </NativeSelect>
+                  </Field>
+                )}
                 {sizing}
                 <JobRunSettingsFields values={values} set={setJobBucket} disabled={submitting} />
                 {workloadTopicVars.length > 0 && (
@@ -566,24 +628,53 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
 
             {kind === 'database' && (
               <>
-                <Field label="PostgreSQL version" hint={minPostgresMajor !== undefined ? 'Major versions cannot be downgraded.' : undefined}>
-                  <NativeSelect value={values.postgresVersion} onChange={event => set('postgresVersion', event.target.value)}>
-                    {POSTGRES_VERSIONS.map(version => {
-                      const major = postgresMajorVersion(version);
+                <Field
+                  label="Engine"
+                  hint={editing ? DATABASE_ENGINE_CHANGE_MESSAGE : undefined}
+                  className="sm:col-span-2"
+                >
+                  <NativeSelect
+                    value={values.databaseEngine}
+                    disabled={editing}
+                    onChange={event => {
+                      const nextEngine = pick(event.target.value, DATABASE_ENGINES, 'postgres');
+                      setValues(current => ({
+                        ...current,
+                        databaseEngine: nextEngine,
+                        databaseVersion: DEFAULT_DATABASE_VERSIONS[nextEngine],
+                      }));
+                    }}
+                  >
+                    {DATABASE_ENGINES.map(engine => (
+                      <NativeSelectOption key={engine} value={engine}>{databaseEngineLabel(engine)}</NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                </Field>
+                <Field
+                  label={`${databaseEngineLabel(values.databaseEngine)} version`}
+                  hint={minVersionMajor !== undefined
+                    ? (values.databaseEngine === 'mysql' ? 'MySQL versions cannot be downgraded.' : 'Major versions cannot be downgraded.')
+                    : undefined}
+                >
+                  <NativeSelect value={values.databaseVersion} onChange={event => set('databaseVersion', event.target.value)}>
+                    {DATABASE_VERSION_OPTIONS[values.databaseEngine].map(option => {
+                      const major = values.databaseEngine === 'mysql'
+                        ? mysqlMajorVersion(option.value)
+                        : postgresMajorVersion(option.value);
                       return (
                         <NativeSelectOption
-                          key={version}
-                          value={version}
-                          disabled={minPostgresMajor !== undefined && major !== null && major < minPostgresMajor}
+                          key={option.value}
+                          value={option.value}
+                          disabled={minVersionMajor !== undefined && major !== null && major < minVersionMajor}
                         >
-                          {postgresLabel(version)}
+                          {option.label}
                         </NativeSelectOption>
                       );
                     })}
                   </NativeSelect>
                 </Field>
                 <Field label="Machine size"
-                  hint={offeredTiers.length < databaseTiers.length ? `Cloud SQL offers only ${offeredTiers.join(' and ')} in ${target.defaultRegion}.` : undefined}>
+                  hint={offeredTiers.length < databaseTiers.length ? `Cloud SQL offers only ${formatOptionList(offeredTiers)} in ${target.defaultRegion}.` : undefined}>
                   <NativeSelect value={values.tierPreset} onChange={event => set('tierPreset', pick(event.target.value, databaseTiers, 'micro'))}>
                     {databaseTiers.map(tier => (
                       <NativeSelectOption key={tier} value={tier}

@@ -97,7 +97,7 @@ Good to know before choosing:
 | **Name prefix** | All | 1 to 32 lower-case letters, numbers and hyphens; starts with a letter, ends with a letter or number. |
 | **Who can reach it** | The main service; not for Scheduled ETL | Internal, authenticated (default) or public. Public asks for a confirmation. "Authenticated" means callers sign in with a Google Cloud permission to call it. For n8n, outside webhook senders need **Public** (the editor then relies on n8n's own login). Change it later on the service page. |
 | **When idle** | n8n automation | **Keep it running, so schedules and triggers work** (default, minimum 1 instance) or **Stop when idle (cheaper; schedules and triggers do not run while it is stopped)** (minimum 0 instances). |
-| **Database tier** | Blueprints with a database | `micro` (default), `small` or `medium`. No `micro` in asia-southeast4 and us-west8: the form starts on `small` there. |
+| **Database tier** | Blueprints with a database | `micro` (default), `small`, `medium`, `large` or `xlarge`. No `micro` in asia-southeast4 and us-west8: the form starts on `small` there. |
 | **Point-in-time recovery** | Blueprints with a database | On (default) or off. Restore to any moment of the last days. No extra charge for the logs; a few copies stay on the database disk. The resource list and preview say which you chose. |
 | **Schedule (UTC)** | Scheduled ETL | Five-field cron, same rules as a job's **Schedule** ([cron rules](jobs-and-schedules.md#adding-and-managing-a-schedule)). Default `0 * * * *`, every hour. |
 

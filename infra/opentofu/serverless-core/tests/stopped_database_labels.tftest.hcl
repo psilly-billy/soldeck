@@ -28,7 +28,7 @@ variables {
   databases = {
     postgres = {
       name                   = "postgres"
-      postgres_version       = "POSTGRES_16"
+      database_version       = "POSTGRES_16"
       tier                   = "small"
       storage_gb             = 10
       bound_workloads        = []

@@ -16,7 +16,7 @@ The forms for a database, a service and a deploy from an image, the blueprint la
 | Resource | What the estimate counts |
 |---|---|
 | Cloud SQL database | Machine size, storage, Regional HA (about twice zonal), and each read replica in its own region. With automatic storage increases, also the growth limit and what the disk costs at that size, or that it has no limit. Point-in-time recovery adds no fixed charge, and the estimate says so. |
-| Cloud Run service | Each minimum instance above 0, kept warm all month at Google's idle price. With **CPU always allocated**, each minimum instance is kept running all month at Google's instance-based price instead (for 1 vCPU and 2Gi: about $58 a month in Tier 1 regions, about $69 in Tier 2). With 0 minimum instances: "charged by use". |
+| Cloud Run service | Each minimum instance above 0, kept warm all month at Google's idle price. With **CPU always allocated**, each minimum instance is kept running all month at Google's instance-based price instead (for 1 vCPU and 2Gi: about $58 a month in Tier 1 regions, about $69 in Tier 2). With 0 minimum instances: "charged by use". When an environment has an Internal service with callers, Soldeck creates one private Cloud DNS zone for `run.app` (about $0.20 a month). |
 | Job with a schedule | The Cloud Scheduler job, $0.10 a month (the first 3 in a billing account are free). |
 | Secret with a value | About $0.06 a month per version (the first 6 are free). |
 | Bucket, job without a schedule | "charged by use". |
@@ -27,7 +27,7 @@ When you edit something, the form shows the cost now and after. The change previ
 
 When one change adds more than a set amount to the estimated fixed charges, Soldeck asks "Are you sure?" before it records the change. The question shows each resource that costs more, before and after, how much the change adds a month, and the amount it compares with. Nothing is sent to Google until you confirm.
 
-- The amount is $100 a month unless you change it in **Soldeck settings → Expensive changes** (one setting for the install). At $100, a micro or small database, a few warm instances, jobs, secrets and buckets are not asked about; a medium database, a Regional (HA) database or many warm instances are. Set 0 to be asked about every change that adds a fixed charge.
+- The amount is $100 a month unless you change it in **Soldeck settings → Expensive changes** (one setting for the install). At $100, a micro or small database, a few warm instances, jobs, secrets and buckets are not asked about; a medium, large or xlarge database, a Regional (HA) database or many warm instances are. Set 0 to be asked about every change that adds a fixed charge.
 - The amount is per change. Several smaller changes are not added up, and raising the amount is not asked about.
 - A change that lets a database's storage grow with no limit is always asked about, because Cloud SQL storage never shrinks: a new database with a growth limit of 0, removing a limit, or a clone with no limit.
 - It asks in every environment, also one that does not review changes, and on every path: the forms, a deploy that creates a service, a blueprint launch, a database clone and a bare API request.

@@ -18,14 +18,14 @@ import { blueprintTierIn, defaultBlueprintParams } from '../apps/web/src/compone
 import { getBlueprintDefinition } from '../packages/core/src/blueprints';
 import { createHarness } from './harness';
 
-const REFUSAL = 'Cloud SQL does not offer the micro database tier in asia-southeast4: it has no shared-core machines there. Choose small or medium.';
+const REFUSAL = 'Cloud SQL does not offer the micro database tier in asia-southeast4: it has no shared-core machines there. Choose small, medium, large or xlarge.';
 
 describe('the tiers Cloud SQL offers in a region', () => {
   it('has no micro in the two regions without shared-core machines, and every tier elsewhere', () => {
     expect(NO_SHARED_CORE_REGIONS.every(region => PRICED_REGIONS.includes(region))).toBe(true);
-    expect(databaseTiersIn('asia-southeast4')).toEqual(['small', 'medium']);
-    expect(databaseTiersIn('us-west8')).toEqual(['small', 'medium']);
-    expect(databaseTiersIn('europe-west1')).toEqual(['micro', 'small', 'medium']);
+    expect(databaseTiersIn('asia-southeast4')).toEqual(['small', 'medium', 'large', 'xlarge']);
+    expect(databaseTiersIn('us-west8')).toEqual(['small', 'medium', 'large', 'xlarge']);
+    expect(databaseTiersIn('europe-west1')).toEqual(['micro', 'small', 'medium', 'large', 'xlarge']);
     expect(databaseTierProblem('micro', 'asia-southeast4')).toBe(REFUSAL);
     expect(databaseTierProblem('small', 'asia-southeast4')).toBeNull();
     // Only micro is shared-core: small and medium are dedicated-core custom machines, offered in every region.

@@ -3,8 +3,9 @@
  *
  * A database gets a private address through a "private service connection": a VPC peering named
  * `servicenetworking-googleapis-com` between the environment's own network and Google's services
- * network. When the last database of an environment goes, that connection, its address range and the
- * network go too.
+ * network. When the last database of an environment goes, that connection and its address range go
+ * too; the network and its subnet stay until the environment is torn down (keep_private_network in
+ * infra/opentofu/serverless-core), because workloads may still hold addresses in the subnet.
  *
  * Found live: for some time after a Cloud SQL instance is deleted (hours, sometimes days), Google's
  * Service Networking API refuses to delete the connection ("Failed to delete connection; Producer
@@ -12,7 +13,8 @@
  * the Google provider makes. Every teardown and every application delete that included a database
  * therefore stopped half way, with the network left behind. Removing the peering on our side of it
  * (Compute Engine `networks.removePeering`) is accepted at once and has the same end result. The
- * re-plan that follows refreshes, finds the connection gone, and deletes the range and the network.
+ * re-plan that follows refreshes, finds the connection gone, and deletes the range (and, in a
+ * teardown, the network).
  *
  * This runs only for a network whose connection the approved change deletes, as the signed-in
  * account (`compute.networks.removePeering`). It is best effort: when Google refuses it, the change
