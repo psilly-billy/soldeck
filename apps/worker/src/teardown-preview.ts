@@ -21,6 +21,8 @@ const OWN_NAME: Record<string, string> = {
   google_secret_manager_secret: 'secret_id',
   google_storage_bucket: 'name',
   google_pubsub_topic: 'name',
+  // Google names a policy by a number it picks: the alert is named by its row id, as Soldeck has it.
+  google_monitoring_alert_policy: '',
 };
 
 /** What each supporting piece is called in the preview's "and N supporting pieces" line. */
@@ -49,6 +51,8 @@ const SUPPORTING_NOUNS: Record<string, string> = {
   google_pubsub_subscription_iam_member: 'access grant',
   google_service_account_iam_member: 'access grant',
   google_pubsub_subscription: 'topic subscription',
+  google_monitoring_uptime_check_config: 'uptime check',
+  google_monitoring_notification_channel: 'alert email address',
 };
 
 function supportingNoun(change: PlannedChange): string {
@@ -107,11 +111,11 @@ export function describeTeardown(input: {
   const supporting: string[] = [];
   for (const change of input.deletions) {
     const attribute = OWN_NAME[change.type];
-    if (!attribute) {
+    if (attribute === undefined) {
       supporting.push(supportingNoun(change));
       continue;
     }
-    const own = change.change.before?.[attribute];
+    const own = attribute ? change.change.before?.[attribute] : undefined;
     const name = typeof own === 'string' && own ? own.slice(own.lastIndexOf('/') + 1)
       : planResourceName(names, change.index, change.name ?? '') ?? 'without a name';
     const label = planResourceLabel(change.type, change.name);

@@ -5,12 +5,13 @@ import type { BucketSpec, DatabaseSpec, JobSpec, SecretMetadata } from './manage
 import type { ProtectionTier } from './applications';
 import type { CloudSqlInstanceDeletion } from './database-deletion';
 import type { TopicSpec } from './topics';
+import type { AlertSpec } from './alerts';
 
 /**
- * Every kind Soldeck creates in an environment. A topic is not among the kinds discovery lists and
- * compares (`MANAGEABLE_RESOURCE_TYPES`): Soldeck neither lists nor adopts topics it did not create.
+ * Every kind Soldeck creates in an environment. Topics and alerts are not among the kinds discovery
+ * lists and compares (`MANAGEABLE_RESOURCE_TYPES`): Soldeck neither lists nor adopts ones it did not create.
  */
-export type ManagedResourceType = ManageableResourceType | 'topic';
+export type ManagedResourceType = ManageableResourceType | 'topic' | 'alert';
 export type ComputeDriver = 'cloud_run';
 export const cpuPresets = ['1', '2', '4', '8'] as const;
 export const memoryPresets = ['512Mi', '1Gi', '2Gi', '4Gi', '8Gi', '16Gi', '32Gi'] as const;
@@ -573,6 +574,7 @@ export type PlannedResource = { id: string } & (
   | { resourceType: 'bucket'; spec: BucketSpec }
   | { resourceType: 'job'; spec: JobSpec }
   | { resourceType: 'topic'; spec: TopicSpec }
+  | { resourceType: 'alert'; spec: AlertSpec }
 );
 
 export interface ResolvedExternalDatabaseBinding {
@@ -663,6 +665,8 @@ export interface OpenTofuEnvironment {
    * change to their settings gives them a new revision without traffic. Not part of the saved plan's scope.
    */
   pausedServices?: string[];
+  /** The environment and its application as people name them, for the text of its alerts. Not part of the saved plan's scope. */
+  environmentLabel?: { environment: string; application: string };
 }
 
 export interface OpenTofuPlan {

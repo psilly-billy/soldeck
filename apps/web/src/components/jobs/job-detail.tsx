@@ -20,6 +20,7 @@ import { deleteActionLabel } from '@/components/workspace/model';
 import { RemoveResourceDialog } from '@/components/workspace/remove-resource-dialog';
 import { Sensitive } from '@/components/sensitive';
 import { InlineAlert, Panel, StatusPill } from '@/components/workspace/primitives';
+import { WatchedResourceAlertsPanel } from '@/components/alerts/watched-resource-alerts';
 import { ResourceFormSheet } from '@/components/workspace/resource-form-sheet';
 import { Toaster } from '@/components/workspace/toaster';
 import { useWorkspace } from '@/components/workspace/workspace-context';
@@ -52,6 +53,7 @@ interface JobStructuralControls {
   /** "Delete job…": opens the workspace's removal dialog, the same one the Resources tab row opens. */
   deleteItem: ResourceDetailMenuItem | null;
   dangerZone: ReactNode;
+  alertsPanel?: ReactNode;
   settings: (detail: JobDetail, observation: JobObservation | null, refresh: () => void) => ReactNode;
   dialogs: ReactNode;
 }
@@ -71,7 +73,7 @@ export function JobDetailView(props: JobDetailViewProps) {
 
 function ManagedJobDetail(props: JobDetailViewProps & { workspaceSeed: DetailResourceSeed }) {
   const resource = useDetailResource(props.workspaceSeed);
-  const { locked, lockReason, openForm, environment } = useWorkspace();
+  const { locked, lockReason, openForm, environment, managed, resources } = useWorkspace();
   const gate = useWorkspaceGate();
   const disconnected = props.initialDetail.disconnected;
   const reason = resource ? structuralActionReason(resource, disconnected, locked, lockReason, gate, 'edit') : null;
@@ -88,6 +90,21 @@ function ManagedJobDetail(props: JobDetailViewProps & { workspaceSeed: DetailRes
         },
         deleteItem,
         dangerZone: <ResourceDeleteAction resource={resource} disconnected={disconnected} />,
+        alertsPanel: (
+          <WatchedResourceAlertsPanel
+            targetType="job"
+            targetName={props.initialDetail.jobName}
+            managed={managed}
+            disconnected={disconnected}
+            locked={locked}
+            lockReason={lockReason}
+            onAddAlert={() => openForm('alert', undefined, { initialSpec: { target: { type: 'job', name: props.initialDetail.jobName } } })}
+            onEditAlert={alertName => {
+              const row = resources.find(item => item.kind === 'alert' && item.origin === 'managed' && item.name === alertName);
+              if (row) openForm('alert', row);
+            }}
+          />
+        ),
         settings: (detail, observation, refresh) => (
           <div className="grid gap-4">
             <ResourceConfigurationSettings
@@ -478,7 +495,12 @@ function JobDetailBody({
       menuItems={menuItems}
       notices={notices}
       unavailable={unavailable}
-      overview={<JobObservationPanel observation={observation} loading={obsLoading} error={obsError} onRetry={() => void loadObservation()} />}
+      overview={(
+        <div className="grid gap-5">
+          <JobObservationPanel observation={observation} loading={obsLoading} error={obsError} onRetry={() => void loadObservation()} />
+          {structural?.alertsPanel}
+        </div>
+      )}
       tabs={tabs}
       settings={settings}
       dangerZone={dangerZone}

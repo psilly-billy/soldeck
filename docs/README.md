@@ -54,6 +54,7 @@ Find the page you need: start from the path for what you want to do, or look a p
 | [Create and manage buckets](buckets.md) | Cloud Storage buckets: creating, giving a service access, emptying and deleting |
 | [Store and use secrets](secrets.md) | Secret Manager secrets: creating, setting and rotating a value, how a value reaches a service |
 | [Pub/Sub topics](topics.md) | Pub/Sub topics: creating, publishers, push and pull delivery, variables and fixed settings |
+| [Alerts and uptime checks](alerts.md) | Cloud Monitoring alerts and uptime checks for services, jobs and databases, emailed by Google |
 | [See and change who has access to a project](access.md) | Who has access to a project, roles and service accounts |
 | [Turn Google Cloud APIs on and off](apis.md) | The project's Google Cloud APIs, and the ones Soldeck turns on by itself |
 | [Check what your project costs](billing-and-cost.md) | The cost scan estimate, budgets, and where to see actual spend |
@@ -142,6 +143,7 @@ Short records of why Soldeck is built the way it is.
 | [ADR 0027](adr/0027-mysql-is-a-second-engine-of-the-database-resource.md) | A database can be Cloud SQL for MySQL as well as PostgreSQL: one resource kind, the version field names the engine, the engine is fixed at creation, and PostgreSQL-only settings are refused for MySQL |
 | [ADR 0028](adr/0028-more-sizes-and-a-time-zone-for-schedules.md) | Services and jobs take 4 or 8 CPUs and up to 32 GiB, databases add large and xlarge, all still presets under one shared CPU and memory rule; a job schedule takes an optional time zone, and UTC is stored as nothing |
 | [ADR 0029](adr/0029-callers-reach-an-internal-service-through-the-private-network.md) | An Internal service can have callers: each caller joins the environment's private network, and a private DNS zone for run.app sends its calls over Private Google Access, so the caller's code and its other internet traffic do not change |
+| [ADR 0030](adr/0030-an-alert-is-a-resource-that-watches-one-other.md) | An alert is a seventh kind of resource: it watches one service, job or database for one of a short list of conditions and emails up to five people, with Cloud Monitoring doing the watching |
 
 ## Project pages
 

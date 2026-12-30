@@ -69,6 +69,7 @@ Soldeck turned on run.googleapis.com in acme-shop-prod for this change.
 | A secret | `secretmanager.googleapis.com` |
 | A bucket | `storage.googleapis.com` |
 | A Pub/Sub topic | `pubsub.googleapis.com`. With a push target, also `iam.googleapis.com` |
+| An alert or uptime check | `monitoring.googleapis.com` |
 | A deploy from GitHub | `artifactregistry.googleapis.com`, `cloudbuild.googleapis.com`, `cloudresourcemanager.googleapis.com`, `iam.googleapis.com`, `run.googleapis.com`, `storage.googleapis.com` |
 
 Three things to know:

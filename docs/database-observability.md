@@ -61,4 +61,5 @@ Each metric uses a cross-series reducer (the rule that combines values across mu
 ## Related pages
 
 - [Databases](databases.md#metrics-and-logs): the **Metrics** tab in everyday use.
+- [Alerts and uptime checks](alerts.md): email alerts on Cloud SQL CPU, memory and disk utilisation.
 - [Fix a change that waits or failed](fix-changes.md): when Google refuses or is busy.

@@ -114,6 +114,9 @@ export function requiredApisForResources(resources: readonly PlannedResource[]):
         // The account that delivers pushed messages.
         if (resource.spec.push?.length) apis.add('iam.googleapis.com');
         break;
+      case 'alert':
+        apis.add('monitoring.googleapis.com');
+        break;
     }
   }
   // Calls to an Internal service: the environment's network (Compute Engine) and its private run.app zone (Cloud DNS).

@@ -112,6 +112,8 @@ A read replica is a read-only copy that stays in sync with the primary. Edit the
 
 **Logs & Metrics** shows five cards over `1h` (default), `6h`, `24h` or `7d`: **CPU utilization**, **Memory utilization**, **Disk utilization**, **Connections** (idle sessions included) and **Replication lag**. Each has the current value, **Min**, **Avg**, **Max** and a small chart, with log entries below. Needs `monitoring.timeSeries.list`. See [Database observability](database-observability.md).
 
+To get an email when CPU, memory or disk usage on a managed database stays high, add an alert from the **Alerts** panel on its **Overview** tab or **New resource → Alert**. See [Alerts and uptime checks](alerts.md).
+
 ## Delete a database
 
 Cloud SQL deletes an instance's backups with it, unless you keep them.
@@ -207,3 +209,4 @@ A service connected to a database takes an address in the environment's subnet. 
 - [Secrets](secrets.md): passwords for apps.
 - [Backup and restore](backup-and-restore.md): Soldeck's own database, not yours.
 - [Billing and cost](billing-and-cost.md): what a database costs.
+- [Alerts and uptime checks](alerts.md): CPU, memory and disk email alerts for managed databases.

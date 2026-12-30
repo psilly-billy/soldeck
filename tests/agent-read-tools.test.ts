@@ -67,6 +67,9 @@ beforeAll(async () => {
   await insertResource(production.id, 'secret', 'stripe-key', { name: 'stripe-key', boundWorkloads: ['web'], variables: { web: 'STRIPE' } },
     { name: 'stripe-key', boundWorkloads: ['web'], variables: { web: 'STRIPE' }, hasValue: true, version: '3' });
   await insertResource(production.id, 'bucket', 'uploads', { name: 'uploads', storageClass: 'STANDARD', versioning: true, labels: { owner: 'x' } });
+  await insertResource(production.id, 'alert', 'web-errors', {
+    name: 'web-errors', target: { type: 'service', name: 'web' }, condition: 'error_rate', threshold: 10, emails: ['oncall-person@example.com'],
+  });
   // Removed from Soldeck: healthy with nothing applied. Not shown.
   await insertResource(production.id, 'service', 'removed-svc', { ...SERVICE_SPEC, name: 'removed-svc' }, null);
   // Not created in Google yet.
@@ -130,7 +133,7 @@ describe('list_environments', () => {
     expect(view?.applications).toHaveLength(2);
     expect(view?.applications.find((application: { id: string }) => application.id === seen.appA)).toEqual({
       id: seen.appA, name: 'Agent shop', environments: [
-        { id: seen.production, name: 'production', tier: 'protected', status: 'change_under_way', resources: 6 },
+        { id: seen.production, name: 'production', tier: 'protected', status: 'change_under_way', resources: 7 },
         { id: seen.staging, name: 'staging', tier: 'standard', status: 'ready', resources: 1 },
       ],
     });
@@ -164,6 +167,9 @@ describe('get_environment', () => {
     ]);
     expect(view?.secrets).toEqual([{ name: 'stripe-key', status: 'healthy' }]);
     expect(view?.buckets).toEqual([{ name: 'uploads', status: 'healthy', settings: { storageClass: 'STANDARD', versioning: true } }]);
+    // An alert by name and what it watches; never whom it emails.
+    expect(view?.alerts).toEqual([{ name: 'web-errors', status: 'healthy', settings: { watches: 'Service web: Server errors above 10%' } }]);
+    expect(text).not.toContain('oncall-person');
     expect(text).not.toContain('api.example.com');
     expectNothingPrivate(text);
   });

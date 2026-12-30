@@ -59,7 +59,7 @@ flowchart TD
 
 | Through OpenTofu (preview, then apply) | Straight to Google APIs |
 |---|---|
-| Creating, changing and removing managed resources: services, jobs and their schedules, databases, secrets (the container, not the value), and buckets | Reading: sync, the project map, your permissions, status, logs and metrics |
+| Creating, changing and removing managed resources: services, jobs and their schedules, databases, secrets (the container, not the value), buckets, topics and alerts | Reading: sync, the project map, your permissions, status, logs and metrics |
 | The service accounts (Google Cloud identities) for those workloads, and the private network (and private DNS zone) a database or private service calls need | Deployments: building from GitHub, creating new revisions (deployed versions of a service), and splitting traffic |
 | Tearing down an environment | Day-to-day actions such as backups, running a job, and rotating a secret value |
 | Taking over an existing service (an import) | Creating, deleting and restoring a project; the records bucket; turning APIs on; the Access, APIs and billing pages; deleting external resources Soldeck did not create |

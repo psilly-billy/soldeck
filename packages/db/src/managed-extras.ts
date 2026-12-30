@@ -17,6 +17,8 @@ import { InvalidManagedResource, ManagedResourceNotFound, serviceOwnUrlEnv, type
 import { managedResources } from './managed-resources';
 import { assertTopicLimit, assertTopicWorkloads } from './internal/topic-records';
 import { parseTopicSpec, type TopicSpec } from '../../core/src/topics';
+import { assertAlertLimit, assertAlertTarget } from './internal/alert-records';
+import { parseAlertSpec } from '../../core/src/alerts';
 import { secretValueWrites } from './managed-extras-secret-value';
 import { findBucket } from './buckets';
 import { bucketDeleteWarning, countBuckets, type CountedBucket } from './bucket-deletion-contents';
@@ -62,7 +64,7 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
    * An edit that matches what is stored and applied changes nothing, so it creates no structural
    * change. Only a healthy resource counts: a failed one may be re-planned with the same spec.
    */
-  async function unchangedEdit(environmentId: string, resourceType: 'bucket' | 'job' | 'topic', name: string,
+  async function unchangedEdit(environmentId: string, resourceType: 'bucket' | 'job' | 'topic' | 'alert', name: string,
     parse: (previous: Record<string, unknown>) => object) {
     if (!isUuid(environmentId)) return null;
     await assertReachable(environmentId);
@@ -310,6 +312,22 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
         if (!existing) await assertTopicLimit(pool, organizationId, environment.id, spec.name);
         await assertTopicWorkloads(pool, organizationId, environment.id, spec,
           (existing?.spec ?? existing?.appliedSpec) as Partial<TopicSpec> | undefined);
+        return spec;
+      }, undefined, { confirmOverrides });
+    },
+
+    /**
+     * Creates an Alert, or edits it in place (same name). Its target must be a service, job or
+     * database Soldeck created and set up in this Environment (`assertAlertTarget`), and an
+     * Environment has at most `ALERT_LIMITS.maxAlertsPerEnvironment` alerts.
+     */
+    async upsertAlert(environmentId: string, input: unknown, confirmOverrides?: ReadonlySet<string>) {
+      const spec = parseAlertSpec(input);
+      const unchanged = await unchangedEdit(environmentId, 'alert', spec.name, () => spec);
+      if (unchanged) return unchanged;
+      return resources.upsertResource(environmentId, 'alert', spec.name, null, async (environment, existing, _confirm, client) => {
+        if (!existing) await assertAlertLimit(client, organizationId, environment.id, spec.name);
+        await assertAlertTarget(client, organizationId, environment.id, spec);
         return spec;
       }, undefined, { confirmOverrides });
     },

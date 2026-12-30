@@ -26,6 +26,7 @@ export const NEW_RESOURCE_HINT: Record<ManageableKind, string> = {
   secret: 'Versioned value in Secret Manager',
   bucket: 'Object storage on Cloud Storage',
   topic: 'Pub/Sub topic for messages between services and jobs',
+  alert: 'Emails you when a service, job or database has a problem',
 };
 
 export function NewResourceMenu({ disconnected = false, variant = 'default', size = 'default' }: {

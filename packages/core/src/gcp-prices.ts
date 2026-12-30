@@ -87,6 +87,19 @@ export const GLOBAL_PRICES = {
    * https://cloud.google.com/dns/pricing.
    */
   dnsManagedZone: 0.2,
+  /**
+   * Cloud Monitoring uptime checks, per 1,000 runs, after the free allowance; a check from three
+   * places runs three times each period. Read 2026-12-30 from https://cloud.google.com/stackdriver/pricing.
+   */
+  uptimeCheckThousandRuns: 0.3,
+  /** Uptime check runs free each month, per project (same page, same date). */
+  uptimeCheckFreeRuns: 1_000_000,
+  /**
+   * What Google plans to charge per condition of an alert policy a month, "starting no sooner than
+   * September 1, 2027"; policies on uptime metrics are not charged (same page, same date). Nothing
+   * is charged for alert policies before then.
+   */
+  alertConditionMonthFrom2027: 0.35,
 } as const;
 
 /**

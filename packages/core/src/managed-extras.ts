@@ -79,7 +79,7 @@ export function defaultDiskGrowthLimitGb(storageGb: number): number {
   return Math.min(65536, Math.max(DEFAULT_DISK_GROWTH_LIMIT_FLOOR_GB, storageGb * 2));
 }
 export const bucketStorageClasses = ['STANDARD', 'NEARLINE', 'ARCHIVE'] as const;
-export const managedExtraTypes = ['database', 'secret', 'bucket', 'job', 'topic'] as const;
+export const managedExtraTypes = ['database', 'secret', 'bucket', 'job', 'topic', 'alert'] as const;
 export type ManagedExtraType = typeof managedExtraTypes[number];
 
 export interface DatabaseReadReplicaSpec {

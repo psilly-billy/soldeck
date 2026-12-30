@@ -5,7 +5,8 @@
  *
  * Never shown: Secret values (Soldeck does not keep them), database passwords, approval tokens,
  * plan text, change errors, Activity entries (they name the person's Google account), other
- * projects, commands and arguments of jobs, images. Variable values only when the key allows it.
+ * projects, commands and arguments of jobs, images, the email addresses alerts send to. Variable
+ * values only when the key allows it.
  *
  * Every query is bound to the key's one project: an environment or service of another project is
  * answered exactly like one that does not exist.
@@ -15,6 +16,7 @@ import type { AgentKeyRecord } from '../../../../packages/core/src/agent-keys';
 import { databaseEngine, databaseEngineLabel } from '../../../../packages/core/src/database-engines';
 import { jobScheduleTimeZone } from '../../../../packages/core/src/schedule-time-zones';
 import type { ServiceLogQuery, ServiceObservationTarget } from '../../../../packages/core/src/service-observability';
+import { ALERT_CONDITIONS, alertWatchSummary, type AlertSpec } from '../../../../packages/core/src/alerts';
 
 /** What a read gives: the view, or a sentence for the agent (a refusal, not a failure of Soldeck). */
 export type ReadOutcome = { view: Record<string, unknown> } | { refusal: string };
@@ -90,13 +92,29 @@ function settingsOf(kind: string, spec: Spec, withValues: boolean): Record<strin
       };
     case 'bucket':
       return { storageClass: text(spec.storageClass), versioning: flag(spec.versioning), publicAccessPrevention: text(spec.publicAccessPrevention) };
+    case 'alert':
+      // What it watches, in the words of the alert list; whom it emails is the person's own business.
+      return alertSettings(spec);
     default:
       // A Secret is shown by name only.
       return {};
   }
 }
 
-const PLURAL: Record<string, string> = { service: 'services', job: 'jobs', database: 'databases', bucket: 'buckets', secret: 'secrets' };
+/** An alert's summary, read from a stored spec only when it is one Soldeck saved (packages/core/src/alerts.ts). */
+function alertSettings(spec: Spec): Record<string, unknown> {
+  const target = spec.target as { type?: unknown; name?: unknown } | undefined;
+  const condition = text(spec.condition);
+  if (!target || !['service', 'job', 'database'].includes(String(target.type)) || typeof target.name !== 'string'
+      || !condition || !Object.hasOwn(ALERT_CONDITIONS, condition)) {
+    return {};
+  }
+  return { watches: alertWatchSummary(spec as unknown as AlertSpec) };
+}
+
+const PLURAL: Record<string, string> = {
+  service: 'services', job: 'jobs', database: 'databases', bucket: 'buckets', secret: 'secrets', alert: 'alerts',
+};
 
 interface ProjectRow { name: string; googleProject: string; region: string; disconnected: boolean; deletedInGoogle: boolean }
 
@@ -179,7 +197,7 @@ export async function getEnvironment(scope: ReadScope, environmentId: unknown): 
      ORDER BY mr.resource_type, mr.name`,
     [scope.organizationId, environment.id],
   );
-  const groups: Record<string, unknown[]> = { services: [], jobs: [], databases: [], buckets: [], secrets: [] };
+  const groups: Record<string, unknown[]> = { services: [], jobs: [], databases: [], buckets: [], secrets: [], alerts: [] };
   for (const row of rows) {
     const group = groups[PLURAL[row.kind] ?? ''];
     if (!group) continue;

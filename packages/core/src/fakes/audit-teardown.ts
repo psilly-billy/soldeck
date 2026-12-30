@@ -87,8 +87,8 @@ export class FakeCloudAuditAdapter implements CloudAuditPort {
       return structuredClone(configured);
     }
 
-    // The project scan lists no topics, as the real one does not.
-    const managedItems: CloudAuditItem[] = context.managedResources.flatMap(resource => resource.resourceType === 'topic' ? [] : [{
+    // The project scan lists no topics or alerts, as the real one does not.
+    const managedItems: CloudAuditItem[] = context.managedResources.flatMap(resource => resource.resourceType === 'topic' || resource.resourceType === 'alert' ? [] : [{
       resourceType: resource.resourceType,
       nativeName: resource.name,
       region: context.defaultRegion,

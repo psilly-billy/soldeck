@@ -7,8 +7,8 @@ import {
   PRICING_CALCULATOR_URL, type CostedResource, type ResourceCost, type UnpricedResource,
 } from '../../../../../packages/core/src/cost-estimate';
 
-const KIND_LABEL: Record<CostedResource['resourceType'], string> = {
-  service: 'Service', job: 'Job', database: 'Database', secret: 'Secret', bucket: 'Bucket', topic: 'Topic',
+const KIND_LABEL: Record<CostedResource['resourceType'] | 'alert', string> = {
+  service: 'Service', job: 'Job', database: 'Database', secret: 'Secret', bucket: 'Bucket', topic: 'Topic', alert: 'Alert',
 };
 
 function ResourceCostRow({ cost, before, showName }: {

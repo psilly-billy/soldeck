@@ -31,7 +31,7 @@ import { deleteActionLabel, RESOURCE_KINDS, type ResourceKind } from './model';
 import { InlineAlert } from './primitives';
 import { DELETE_PERMISSION } from './resource-permissions';
 
-export type ExternalDeleteKind = Exclude<ResourceKind, 'topic'>;
+export type ExternalDeleteKind = Exclude<ResourceKind, 'topic' | 'alert'>;
 
 export interface ExternalDeleteTarget {
   /** The discovered resource's id. */

@@ -36,7 +36,7 @@ function edgePath(from: MapNode, to: MapNode, positions: Map<string, number>) {
   return `M 350 ${y1} C 491 ${y1}, 509 ${y2}, 656 ${y2}`;
 }
 
-const order = { service: 0, job: 1, database: 2, secret: 3, bucket: 4, topic: 5, schedule: 6 } as const;
+const order = { service: 0, job: 1, database: 2, secret: 3, bucket: 4, topic: 5, schedule: 6, alert: 7 } as const;
 
 function byKindAndName(a: MapNode, b: MapNode) {
   return order[a.kind] - order[b.kind] || a.name.localeCompare(b.name) || a.region.localeCompare(b.region);
@@ -44,7 +44,7 @@ function byKindAndName(a: MapNode, b: MapNode) {
 
 function nodeStatusOf(node: MapNode) {
   if (node.statusInfo) return node.statusInfo;
-  if (node.kind === 'topic') return statusFromStructuralResource({ status: node.status, provisioned: true });
+  if (node.kind === 'topic' || node.kind === 'alert') return statusFromStructuralResource({ status: node.status, provisioned: true });
   return statusFromExternalResource({ resourceType: node.kind, status: node.status });
 }
 

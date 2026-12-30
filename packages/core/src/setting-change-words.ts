@@ -253,6 +253,24 @@ export const SETTING_WORDS = {
   publishers: { label: 'May publish' },
   pushTargets: { label: 'Gets each message' },
   pullers: { label: 'Fetches messages' },
+  // Alerts: the policy, its uptime check and the email channels (infra/opentofu/serverless-core/monitoring.tf)
+  alertTitle: { label: 'Name in Google Cloud' },
+  alertEnabled: { label: 'Turned on', format: onOff },
+  alertWatches: { label: 'What it watches', valuesHidden: true },
+  alertText: { label: 'Text of the alert', valuesHidden: true },
+  alertEmails: { label: 'Email addresses it sends to', valuesHidden: true },
+  alertAutoClose: { label: 'Closes by itself after', format: duration },
+  alertSeverity: { label: 'Severity' },
+  alertCombiner: { label: 'How its conditions combine' },
+  alertTarget: { label: 'Watches' },
+  alertThreshold: { label: 'Threshold' },
+  uptimePath: { label: 'Checked path' },
+  uptimeTarget: { label: 'What the check opens', valuesHidden: true },
+  uptimeEvery: { label: 'Checked every', format: duration },
+  uptimeTimeout: { label: 'Waits for an answer', format: duration },
+  uptimeRegions: { label: 'Checked from' },
+  uptimeRequest: { label: 'How the check asks', valuesHidden: true },
+  emailAddress: { label: 'Email address' },
 } satisfies Record<string, SettingWords>;
 
 export type SettingName = keyof typeof SETTING_WORDS;

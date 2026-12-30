@@ -209,7 +209,7 @@ const NO_ROW: readonly ScopedRowTable[] = [];
 /** The routes that remove one resource of an Environment by `?resourceId=`. */
 const REMOVE_ONE_RESOURCE = [
   '/api/environments/[id]/buckets', '/api/environments/[id]/databases', '/api/environments/[id]/jobs', '/api/environments/[id]/secrets',
-  '/api/environments/[id]/topics',
+  '/api/environments/[id]/topics', '/api/environments/[id]/alerts',
 ];
 
 /**

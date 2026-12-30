@@ -517,3 +517,87 @@ variable "topics" {
     error_message = "A push path starts with /, has at most 200 characters, and has no ? or # or spaces."
   }
 }
+
+# Alerts (monitoring.tf), by Soldeck resource id. The target is named as in Soldeck: a name that is
+# not a resource of this environment of that kind makes nothing. `threshold` is the one the alert
+# uses (Soldeck fills in the condition's default), only for conditions that take one.
+variable "alerts" {
+  type = map(object({
+    name        = string
+    target_type = string
+    target_name = string
+    condition   = string
+    threshold   = optional(number)
+    path        = optional(string, "/")
+    emails      = set(string)
+  }))
+  default = {}
+
+  validation {
+    condition = length(var.alerts) <= 20 && alltrue([
+      for alert in values(var.alerts) : can(regex("^[a-z]([a-z0-9-]{0,46}[a-z0-9])?$", alert.name)) && can(regex("^[a-z]([a-z0-9-]{0,46}[a-z0-9])?$", alert.target_name))
+    ])
+    error_message = "An environment has at most 20 alerts, each and its target named with up to 48 lowercase letters, numbers or hyphens, starting with a letter and ending with a letter or number."
+  }
+
+  validation {
+    condition     = length([for alert in values(var.alerts) : alert.name]) == length(toset([for alert in values(var.alerts) : alert.name]))
+    error_message = "Alert names must be unique within the environment."
+  }
+
+  validation {
+    condition = alltrue([
+      for alert in values(var.alerts) : lookup({
+        uptime     = "service"
+        error_rate = "service"
+        latency    = "service"
+        failed_run = "job"
+        cpu        = "database"
+        memory     = "database"
+        disk       = "database"
+      }, alert.condition, "") == alert.target_type
+    ])
+    error_message = "An alert's condition must be one of uptime, error_rate or latency for a service, failed_run for a job, and cpu, memory or disk for a database."
+  }
+
+  validation {
+    condition = alltrue([
+      for alert in values(var.alerts) : (
+        contains(["uptime", "failed_run"], alert.condition) ? alert.threshold == null
+        : alert.threshold != null && floor(alert.threshold) == alert.threshold && (
+          alert.condition == "latency" ? alert.threshold >= 100 && alert.threshold <= 60000 : alert.threshold >= 1 && alert.threshold <= 100
+        )
+      )
+    ])
+    error_message = "An uptime or failed-run alert has no threshold; a latency threshold is a whole number of milliseconds from 100 to 60000, and every other threshold a whole percent from 1 to 100."
+  }
+
+  validation {
+    condition = alltrue([
+      for alert in values(var.alerts) : (
+        (alert.condition == "uptime" || alert.path == "/")
+        && startswith(alert.path, "/") && length(alert.path) <= 200 && !can(regex("[?#\"\\\\[:space:][:cntrl:]]", alert.path))
+      )
+    ])
+    error_message = "Only an uptime alert has a path, which starts with /, has at most 200 characters, and has no ? or # or spaces."
+  }
+
+  validation {
+    condition = alltrue([
+      for alert in values(var.alerts) : length(alert.emails) >= 1 && length(alert.emails) <= 5 && alltrue([
+        for email in alert.emails : length(email) <= 254 && can(regex("^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$", email))
+      ])
+    ])
+    error_message = "An alert emails 1 to 5 addresses, each in lowercase."
+  }
+}
+
+# The environment and its application as people name them, for the text of the alerts. Null when
+# Soldeck does not send it: the text then says "this environment".
+variable "environment_label" {
+  type = object({
+    environment = string
+    application = string
+  })
+  default = null
+}

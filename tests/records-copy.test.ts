@@ -366,6 +366,8 @@ describe('the records copy format', () => {
       // A Job schedule's time zone (`timeZone`). Version 8 also brings the large and xlarge database
       // sizes and the bigger CPU and memory sizes, which an older Soldeck could not rebuild.
       8: '6bc7ab4616142db3cbbcdbf1340c0f3ac8b07d243bfc903febb83aed8b68fec5',
+      // Alerts (`alert`): what each watches, its threshold and path, and who it emails.
+      9: 'ab9676f0c4812cd424492a9cdbdbe8b665c9b7d6b03d4091a7fa6a0aeb172afe',
     };
     const digest = createHash('sha256').update(JSON.stringify({
       fields: environmentRecordsFieldPaths(), copy: [...ALLOWED_PATHS].sort(),

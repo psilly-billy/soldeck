@@ -51,7 +51,7 @@ const answer = (run: () => Promise<unknown>, status = 200) => respond(run, {
 });
 
 const upsertMethods = {
-  database: 'upsertDatabase', secret: 'upsertSecret', bucket: 'upsertBucket', job: 'upsertJob', topic: 'upsertTopic',
+  database: 'upsertDatabase', secret: 'upsertSecret', bucket: 'upsertBucket', job: 'upsertJob', topic: 'upsertTopic', alert: 'upsertAlert',
 } as const;
 
 type Context = { params: Promise<{ id: string }> };

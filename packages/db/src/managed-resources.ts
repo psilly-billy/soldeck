@@ -57,6 +57,7 @@ import {
   recoveryAuditDetails, forgetCallers,
 } from './internal/structural-change-records';
 import { forgetTopicWorkloads } from './internal/topic-records';
+import { assertUptimeAlertsStillWork } from './internal/alert-records';
 
 const resourceColumns = `id, organization_id AS "organizationId", environment_id AS "environmentId",
   resource_type AS "resourceType", name, compute_driver AS "computeDriver", spec, status,
@@ -275,7 +276,9 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
     computeDriver: ManagedResource['computeDriver'],
     /** `confirm` asks the request's "Are you sure?" for a warning only the spec builder can see, and records it. */
     prepareSpec: (environment: TargetEnvironment, existing: StoredResource | undefined,
-      confirm: (warnings: readonly (OverridableWarning | null)[]) => void) => object | Promise<object>,
+      confirm: (warnings: readonly (OverridableWarning | null)[]) => void,
+      /** The request's own connection, which holds the environment lock: checks read through it, not the pool. */
+      client: PoolClient) => object | Promise<object>,
     onQueued?: (client: PoolClient, change: StructuralChange) => Promise<void>,
     options?: UpsertResourceOptions) {
     const auditDetails: { acceptedOverrides?: string[] } = { ...options?.auditDetails };
@@ -320,7 +323,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
         [environment.projectId, environment.region, name]);
         if (reservation.rowCount) throw new EnvironmentLockedError('This Service is adopted or has an active ownership change.');
       }
-      const spec = await prepareSpec(environment, existing, confirm);
+      const spec = await prepareSpec(environment, existing, confirm, client);
       // A request (not the worker's own follow-up of an approved change) that costs a lot is asked,
       // in every environment and also when its changes do not wait for review.
       if (typeof scope !== 'string') {
@@ -611,7 +614,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
       const firstImage = await parseFirstImageRequest(requestedImage, options.imageResolver, located);
       const isPublic = parsed.allowUnauthenticated === true;
       let intent: FirstImageDeployIntent | undefined;
-      return upsertResource(environmentId, 'service', parsed.name, parsed.computeDriver, async (environment, existing, confirm) => {
+      return upsertResource(environmentId, 'service', parsed.name, parsed.computeDriver, async (environment, existing, confirm, client) => {
         // The service form never sends the variables that get the service's own address: they are kept.
         // Nor does a save that is not the service form send the domains: they are kept too.
         const spec = withKeptDomains(withKeptOwnUrlEnv(parsed, input, existing?.spec), input, existing?.spec);
@@ -645,6 +648,8 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
         await assertNoBoundSecretEnvClash(pool, organizationId, environment.id, spec);
         await assertInvokersAreServices(pool, organizationId, environment.id, spec.invokers ?? [], serviceInvokers(existing?.spec));
         await assertDomainsAreFree(pool, organizationId, environment.id, spec.name, spec.domains ?? [], serviceLoadBalancerDomains(existing?.spec));
+        // On the request's own connection: one from the pool could wait on a pool this request already fills.
+        await assertUptimeAlertsStillWork(client, organizationId, environment.id, spec.name, spec);
         // As for a job, bucket or topic: a healthy service saved with the settings it already has
         // gets no change, which would only be an empty preview waiting for approval.
         if (!firstImage && existing?.status === 'healthy' && existing.appliedSpec

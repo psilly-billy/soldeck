@@ -106,6 +106,7 @@ describe('ResourcesTab', () => {
       'Buckets1',
       'Secrets1',
       'Topics0',
+      'Alerts0',
     ]);
     expect(chips[0].getAttribute('aria-pressed')).toBe('true');
     for (const chip of chips.slice(1)) {
@@ -167,7 +168,7 @@ describe('ResourcesTab', () => {
     expect(screen.queryByText('orders-db')).toBeNull();
   });
 
-  it('supports the data group preset by showing Databases, Buckets, Secrets, Topics and marking all four chips selected', () => {
+  it('supports the data group preset by showing Databases, Buckets, Secrets, Topics, Alerts and marking all five chips selected', () => {
     setupWorkspace({ resources: sampleResources, resourceKind: 'data' });
     const { container } = render(<ResourcesTab />);
 
@@ -179,9 +180,10 @@ describe('ResourcesTab', () => {
     expect(within(chipGroup).getByRole('button', { name: /^Buckets/ }).getAttribute('aria-pressed')).toBe('true');
     expect(within(chipGroup).getByRole('button', { name: /^Secrets/ }).getAttribute('aria-pressed')).toBe('true');
     expect(within(chipGroup).getByRole('button', { name: /^Topics/ }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(chipGroup).getByRole('button', { name: /^Alerts/ }).getAttribute('aria-pressed')).toBe('true');
 
     const sections = [...container.querySelectorAll('section[aria-label]')].map(el => el.getAttribute('aria-label'));
-    expect(sections).toEqual(['Databases', 'Buckets', 'Secrets', 'Topics']);
+    expect(sections).toEqual(['Databases', 'Buckets', 'Secrets', 'Topics', 'Alerts']);
     expect(screen.getByText('orders-db')).toBeTruthy();
     expect(screen.getByText('uploads-bkt')).toBeTruthy();
     expect(screen.getByText('jwt-key')).toBeTruthy();
