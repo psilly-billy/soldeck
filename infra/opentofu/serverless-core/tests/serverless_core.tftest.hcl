@@ -638,7 +638,7 @@ run "reject_unsupported_tier_and_version" {
       postgres = {
         name             = "postgres"
         database_version = "POSTGRES_12"
-        tier             = "large"
+        tier             = "huge"
         storage_gb       = 20
         bound_workloads  = []
       }

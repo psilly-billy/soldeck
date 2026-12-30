@@ -25,6 +25,8 @@ export const DATABASE_MACHINES = {
   micro: { machineType: 'db-f1-micro', label: 'shared vCPU, 0.6 GB memory' },
   small: { machineType: 'db-custom-1-3840', vcpu: 1, memoryGib: 3.75, label: '1 vCPU, 3.75 GB memory' },
   medium: { machineType: 'db-custom-2-7680', vcpu: 2, memoryGib: 7.5, label: '2 vCPU, 7.5 GB memory' },
+  large: { machineType: 'db-custom-4-15360', vcpu: 4, memoryGib: 15, label: '4 vCPU, 15 GB memory' },
+  xlarge: { machineType: 'db-custom-8-30720', vcpu: 8, memoryGib: 30, label: '8 vCPU, 30 GB memory' },
 } as const satisfies Record<typeof databaseTiers[number], { machineType: string; label: string; vcpu?: number; memoryGib?: number }>;
 
 export type CostedResourceType = 'service' | 'job' | 'database' | 'secret' | 'bucket' | 'topic';
@@ -99,9 +101,10 @@ function round2(value: number): number {
 
 /** One Cloud SQL instance's machine, a month. */
 function instanceMonthly(prices: RegionPrices, tier: unknown, regional: boolean): { label: string; monthlyUsd: number } {
-  const size = tier === 'small' || tier === 'medium' ? tier : 'micro';
-  const machine = DATABASE_MACHINES[size];
-  const monthlyUsd = 'vcpu' in machine
+  const size = typeof tier === 'string' && Object.prototype.hasOwnProperty.call(DATABASE_MACHINES, tier)
+    ? tier as keyof typeof DATABASE_MACHINES : 'micro';
+  const machine: { label: string; vcpu?: number; memoryGib?: number } = DATABASE_MACHINES[size];
+  const monthlyUsd = machine.vcpu !== undefined && machine.memoryGib !== undefined
     ? machine.vcpu * (regional ? prices.sqlVcpuHa : prices.sqlVcpu) + machine.memoryGib * (regional ? prices.sqlMemoryGibHa : prices.sqlMemoryGib)
     : regional ? prices.sqlMicroHa : prices.sqlMicro;
   return { label: `${size} (${machine.label})${regional ? ', Regional HA' : ''}`, monthlyUsd };

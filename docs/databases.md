@@ -104,7 +104,7 @@ A point-in-time clone needs point-in-time recovery on and a UTC time written lik
 
 A read replica is a read-only copy that stays in sync with the primary. Edit the database (**Settings → Edit configuration**), expand **Read replicas** and choose **Add read replica**.
 
-- Needs automated backups and point-in-time recovery on the primary, a `small` or `medium` size, storage at least as large as the primary, and private networking.
+- Needs automated backups and point-in-time recovery on the primary, a dedicated size (`small`, `medium`, `large` or `xlarge`), storage at least as large as the primary, and private networking.
 - You can pick another region and **Zonal (default)** or **Regional HA**. Region cannot be changed and storage cannot shrink after creation.
 - **Connections → Replicas** shows read-only connection templates. For an external replica, **Promote replica to standalone** makes it a writable instance (not offered for Soldeck's replicas). See [Database replicas](database-replicas.md).
 
@@ -139,10 +139,10 @@ Tearing down the environment asks the same tick for each protected database (see
 | **Name** | 1 to 48 lower-case letters, numbers or hyphens; starts with a letter, ends with a letter or number. Cannot be changed later. | Required |
 | **Engine** | **PostgreSQL** or **MySQL**. Cannot be changed after creation. | **PostgreSQL** |
 | **PostgreSQL version / MySQL version** | `PostgreSQL 13` to `PostgreSQL 18`, or `MySQL 8.0` and `MySQL 8.4`. Cannot be downgraded. | `PostgreSQL 16` / `MySQL 8.4` |
-| **Machine size** | `micro` (`db-f1-micro`, shared vCPU), `small` (`db-custom-1-3840`, 1 vCPU, 3.75 GB), `medium` (`db-custom-2-7680`, 2 vCPU, 7.5 GB). No `micro` in asia-southeast4 or us-west8: refused there before anything is created. | `micro` (`small` where micro is not offered) |
+| **Machine size** | `micro` (`db-f1-micro`, shared vCPU), `small` (`db-custom-1-3840`, 1 vCPU, 3.75 GB), `medium` (`db-custom-2-7680`, 2 vCPU, 7.5 GB), `large` (`db-custom-4-15360`, 4 vCPU, 15 GB), `xlarge` (`db-custom-8-30720`, 8 vCPU, 30 GB). No `micro` in asia-southeast4 or us-west8: refused there before anything is created. | `micro` (`small` where micro is not offered) |
 | **Storage (GB)** | `10` to `65536`. Cannot be reduced. | `10` |
 | **Networking** | Always **Private** (no public IP; encrypted connections only, `ENCRYPTED_ONLY`). | **Private** |
-| **Deployment** | **Zonal (single zone)** or **Regional HA (multi-zone)**. Regional HA needs `small` or `medium`, automated backups and point-in-time recovery. | **Zonal (single zone)** |
+| **Deployment** | **Zonal (single zone)** or **Regional HA (multi-zone)**. Regional HA needs a dedicated size (`small`, `medium`, `large` or `xlarge`), automated backups and point-in-time recovery. | **Zonal (single zone)** |
 | **Preferred zone** | Optional zone in the project's default region. | **Automatic (Google chooses)** |
 | **Automated daily backups** | On or off. Needed for Regional HA and read replicas. | On |
 | **Backup window (UTC)** | `HH:MM` UTC. | `03:00` |

@@ -3,9 +3,12 @@
  * refused before anything is created, with the tiers that are offered: otherwise the launch or change would
  * fail only when Google is asked to create the instance, after the user approved it.
  *
- * Soldeck's tiers (cost-estimate.ts `DATABASE_MACHINES`): micro is the shared-core `db-f1-micro`; small and
- * medium are dedicated-core custom machines (`db-custom-1-3840`, `db-custom-2-7680`), which Cloud SQL offers in
- * every region. Shared-core machines (`db-f1-micro`, `db-g1-small`) are not offered in some regions.
+ * Soldeck's tiers (cost-estimate.ts `DATABASE_MACHINES`): micro is the shared-core `db-f1-micro`; small,
+ * medium, large and xlarge are dedicated-core custom machines (`db-custom-1-3840`, `db-custom-2-7680`,
+ * `db-custom-4-15360`, `db-custom-8-30720`), which Cloud SQL offers in every region, under the same names for
+ * PostgreSQL and MySQL (Enterprise edition custom machine types: 1 or an even number of vCPUs, 0.9 to 6.5 GB
+ * of memory per vCPU in multiples of 256 MB, at least 3.75 GB; every one here has 3.75 GB per vCPU).
+ * Shared-core machines (`db-f1-micro`, `db-g1-small`) are not offered in some regions.
  *
  * Source: Cloud SQL's tier list for each region as Google answers it (`gcloud sql tiers list`, read on
  * 2026-12-16): `db-f1-micro` and `db-g1-small` are listed for every region in the price table
@@ -30,5 +33,5 @@ export function databaseTierProblem(tier: DatabaseTier, region: string): string 
   const offered = databaseTiersIn(region);
   if (offered.includes(tier)) return null;
   return `Cloud SQL does not offer the ${tier} database tier in ${region}: it has no shared-core machines there. `
-    + `Choose ${offered.join(' or ')}.`;
+    + `Choose ${offered.slice(0, -1).join(', ')} or ${offered.at(-1)}.`;
 }

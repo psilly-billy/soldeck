@@ -48,7 +48,7 @@ describe('Cloud SQL structural settings', () => {
   it.each([
     { postgresVersion: 'POSTGRES_12' },
     { postgresVersion: 'POSTGRES_19' },
-    { tierPreset: 'large' },
+    { tierPreset: 'huge' },
     { storageGb: 9 },
     { storageGb: 65537 },
     { storageGb: 20.5 },

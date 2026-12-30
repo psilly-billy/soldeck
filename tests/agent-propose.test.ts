@@ -154,8 +154,10 @@ describe('what a proposal may hold', () => {
     const refusals: [Record<string, unknown>, RegExp][] = [
       [{ maxInstances: 11 }, /at most 10 maximum instances/],
       [{ minInstances: 3 }, /at most 2 minimum instances/],
-      [{ cpu: '1', memory: '4Gi' }, /supported CPU and memory combination/],
-      [{ memory: '8Gi' }, /memory must be one of/],
+      [{ cpu: '1', memory: '4Gi' }, /4 GiB of memory needs at least 2 CPUs/],
+      [{ cpu: '8', memory: '2Gi' }, /8 CPUs need at least 4 GiB of memory/],
+      [{ memory: '64Gi' }, /memory must be one of/],
+      [{ memory: '8Gi' }, /8 GiB of memory needs at least 2 CPUs/],
       [{ port: 0 }, /port must be/],
       [{ ingress: 'everyone' }, /ingress must be public or private/],
       [{ variables: { PORT: '1' } }, /set by Cloud Run or Soldeck/],

@@ -66,9 +66,9 @@ You choose these when you create or edit a managed service. In the Deploy flow, 
 |---|---|---|
 | **Name** (**Service name** in the Deploy flow) | 1 to 48 lower-case letters, numbers or hyphens; starts with a letter, ends with a letter or number. Cannot be changed after creation. | Suggested from image or repo |
 | **Port** | `1` to `65535`. | `8080` |
-| **CPU** | `1 vCPU` or `2 vCPU`. CPU is allocated while handling requests. | `1 vCPU` |
+| **CPU** | `1 vCPU`, `2 vCPU`, `4 vCPU` or `8 vCPU`. CPU is allocated while handling requests. | `1 vCPU` |
 | **CPU always allocated** | Only in the service form of the **Resources** tab. On: CPU stays allocated between requests, for apps that work in the background (n8n does not start without it). Each instance is then charged for all the time it runs, and the cost estimate prices each minimum instance at Google's instance-based rate for the whole month; with minimum instances `0` Cloud Run stops it within about 15 minutes of its last request. | Off |
-| **Memory** | `512Mi`, `1Gi`, `2Gi`, `4Gi`. `4Gi` needs `2 vCPU`. | `512Mi` |
+| **Memory** | `512Mi`, `1Gi`, `2Gi`, `4Gi`, `8Gi`, `16Gi` or `32Gi`. Allowed ranges per CPU count: `1 vCPU` takes `512Mi` to `2Gi`, `2 vCPU` takes `512Mi` to `8Gi`, `4 vCPU` takes `2Gi` to `16Gi`, and `8 vCPU` takes `4Gi` to `32Gi`. | `512Mi` |
 | **Minimum instances** | `0` to `1000`; not more than the maximum. `0` scales to zero when idle. Each instance above `0` is charged all month; the form shows about how much. | `0` |
 | **Maximum instances** | `1` to `1000`. | `3` |
 | **Maximum concurrency** | Optional, `1` to `1000` requests per instance. | Cloud Run default |

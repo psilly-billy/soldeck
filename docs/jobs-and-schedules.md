@@ -5,7 +5,7 @@ This page helps you create a Cloud Run job, deploy an image to it, run it now or
 > **In short**
 > - Create a job with **New resource → Job**, then put your image on it with **Deploy image**, or connect a GitHub repository on the **Deployments** tab.
 > - Choose **Run job** to run it once, with optional one-off overrides.
-> - Enter a five-field cron expression in **Schedule** to run it on a schedule, always in UTC.
+> - Enter a five-field cron expression in **Schedule** and choose a **Time zone** (defaults to UTC) to run it on a schedule.
 > - Jobs take plain **Environment variables**, and receive secrets, databases and buckets through bindings, like services.
 > - Schedules you made elsewhere can be listed, paused, resumed and deleted, not created or edited.
 
@@ -52,8 +52,8 @@ The **Executions** tab lists executions with status (**Succeeded**, **Running**,
 
 ## Adding and managing a schedule
 
-1. Edit the job and enter a five-field cron expression in **Schedule**, for example `0 2 * * *` for 02:00 every day.
-2. Save. Soldeck creates a Cloud Scheduler job in the project's default region, in time zone **`Etc/UTC`**, that calls the job's `:run` endpoint.
+1. Edit the job, enter a five-field cron expression in **Schedule** (for example `0 2 * * *` for 02:00 every day), and choose a **Time zone** (defaults to **UTC**, or any IANA time zone such as `Europe/Bucharest` or `America/New_York`).
+2. Save. Soldeck creates a Cloud Scheduler job in the project's default region, in the chosen time zone (`Etc/UTC` by default), that calls the job's `:run` endpoint. Cron fields follow wall-clock time in that zone, including daylight saving.
 3. Open the job's **Schedule** tab to see the trigger. Choose **Pause** or **Resume**, then **Confirm pause** or **Confirm resume**.
 
 To remove the schedule, clear **Schedule**; Soldeck asks you to tick a box under **Confirm these changes** before it deletes the trigger. Adding a schedule turns the Cloud Scheduler API on when the change is applied, as the preview says.
@@ -86,9 +86,10 @@ To remove the schedule, clear **Schedule**; Soldeck asks you to tick a box under
 | **Name** | 1 to 48 lower-case letters, numbers or hyphens; starts with a letter, ends with a letter or number. Cannot be changed later. | Required |
 | **Command** | Optional entrypoint override, one element per line. | Image entrypoint |
 | **Arguments** | Optional, one per line. | Blank |
-| **Schedule** | Optional five-field cron expression in UTC (`Etc/UTC`). | On demand only |
-| **CPU** | `1 vCPU` or `2 vCPU`. | `1 vCPU` |
-| **Memory** | `512Mi`, `1Gi`, `2Gi`, `4Gi`. `4Gi` needs `2 vCPU`. | `512Mi` |
+| **Schedule** | Optional five-field cron expression. | On demand only |
+| **Time zone** | Shown when **Schedule** is set. Any IANA time zone Cloud Scheduler knows (such as `Europe/Berlin` or `America/New_York`). | **UTC** (`Etc/UTC`) |
+| **CPU** | `1 vCPU`, `2 vCPU`, `4 vCPU` or `8 vCPU`. | `1 vCPU` |
+| **Memory** | `512Mi`, `1Gi`, `2Gi`, `4Gi`, `8Gi`, `16Gi` or `32Gi`. `1 vCPU` takes `512Mi` to `2Gi`, `2 vCPU` takes `512Mi` to `8Gi`, `4 vCPU` takes `2Gi` to `16Gi`, and `8 vCPU` takes `4Gi` to `32Gi`. | `512Mi` |
 | **Maximum retries** | Optional, `0` to `10` per failed task. | Not set ([Cloud Run task retries](https://docs.cloud.google.com/run/docs/configuring/max-retries)) |
 | **Task timeout** | Optional, `1` to `86400` seconds (24 hours). | Not set ([Cloud Run task timeout](https://docs.cloud.google.com/run/docs/configuring/task-timeout)) |
 | **Environment variables** | Up to 100 pairs (**Add variable**). Names up to 255 characters, starting with a letter or underscore; values up to 32 KiB. `PORT`, `K_*`, `CLOUD_RUN_*`, `SOLDECK_*` and `X_GOOGLE_*` are reserved. All together at most 512 KiB (a quote, backslash or line break counts as two bytes, another control character as six). Keep a large value in a secret. | None |

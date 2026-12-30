@@ -135,10 +135,14 @@ locals {
     }
   ]...)
 
+  # The same machines as DATABASE_MACHINES in packages/core/src/cost-estimate.ts. Custom machines
+  # take the same names on PostgreSQL and MySQL.
   tiers = {
     micro  = "db-f1-micro"
     small  = "db-custom-1-3840"
     medium = "db-custom-2-7680"
+    large  = "db-custom-4-15360"
+    xlarge = "db-custom-8-30720"
   }
 
   # The engine is named by the version: MYSQL_* is MySQL, everything else PostgreSQL.
@@ -511,7 +515,8 @@ resource "google_cloud_scheduler_job" "jobs" {
   region      = var.region
   description = local.ownership_description
   schedule    = each.value.schedule
-  time_zone   = "Etc/UTC"
+  # Null for every job saved before a time zone could be chosen: those keep Etc/UTC.
+  time_zone = coalesce(each.value.time_zone, "Etc/UTC")
 
   http_target {
     http_method = "POST"

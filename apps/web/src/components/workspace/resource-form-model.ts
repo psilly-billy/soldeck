@@ -21,11 +21,12 @@ import {
 import type { JobBucketValues, KeyValueRow } from './job-bucket-fields';
 import { DOMAINS_ONLY_WITH_OWN_ADDRESS, MAX_SERVICE_DOMAINS, ownUrlEnvClash, serviceOwnUrlEnv } from '../../../../../packages/core/src/managed-resources';
 import { cronScheduleProblem } from '../../../../../packages/core/src/cron-schedule';
+import { DEFAULT_SCHEDULE_TIME_ZONE, scheduleTimeZoneProblem } from '../../../../../packages/core/src/schedule-time-zones';
 import { databaseTierProblem } from '../../../../../packages/core/src/cloud-sql-tiers';
 import { errorMessage } from '@/lib/api';
 import {
-  RESOURCE_KINDS, bucketStorageClasses, cpuPresets, databaseTiers, memoryPresets,
-  type ManageableKind, type WorkspaceResource,
+  RESOURCE_KINDS, bucketStorageClasses, cpuMemoryProblem, cpuPresets, databaseTiers, memoryPresets, memoryPresetsFor, replicaTiers,
+  type CpuPreset, type ManageableKind, type MemoryPreset, type WorkspaceResource,
 } from './model';
 type ResourceKind = Exclude<ManageableKind, 'topic'>;
 import { NEW_SERVICE_DEFAULTS } from './service-defaults';
@@ -48,12 +49,36 @@ export const TIER_DETAIL: Record<typeof databaseTiers[number], string> = {
   micro: 'shared vCPU',
   small: '1 vCPU, 3.75 GB',
   medium: '2 vCPU, 7.5 GB',
+  large: '4 vCPU, 15 GB',
+  xlarge: '8 vCPU, 30 GB',
 };
+
+/** Nearest memory preset allowed with `cpuPreset`, keeping `memoryPreset` when already valid. */
+export function nearestMemoryPreset(cpuPreset: CpuPreset, memoryPreset: MemoryPreset): MemoryPreset {
+  const allowed = memoryPresetsFor(cpuPreset);
+  if (allowed.includes(memoryPreset)) return memoryPreset;
+  const currentIndex = memoryPresets.indexOf(memoryPreset);
+  return allowed.reduce((best, candidate) =>
+    Math.abs(memoryPresets.indexOf(candidate) - currentIndex) < Math.abs(memoryPresets.indexOf(best) - currentIndex)
+      ? candidate : best, allowed[0]!);
+}
+
+/** Plain hint naming the memory presets allowed with `cpuPreset`. */
+export function memoryHintForCpu(cpuPreset: CpuPreset): string {
+  const allowed = memoryPresetsFor(cpuPreset);
+  return `${cpuPreset} vCPU allows ${allowed[0]} to ${allowed[allowed.length - 1]}.`;
+}
+
+/** Formats a list of options in plain English ("small and medium", "small, medium, large and xlarge"). */
+export function formatOptionList(items: readonly string[]): string {
+  if (items.length <= 2) return items.join(' and ');
+  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
 
 export interface ReadReplicaFormRow {
   name: string;
   region: string;
-  tierPreset: 'small' | 'medium';
+  tierPreset: typeof replicaTiers[number];
   storageGb: string;
   availabilityType: 'ZONAL' | 'REGIONAL';
   appliedRegion?: string;
@@ -78,6 +103,7 @@ export interface FormValues extends JobBucketValues {
   command: string;
   args: string;
   schedule: string;
+  timeZone: string;
   databaseEngine: DatabaseEngine;
   databaseVersion: string;
   tierPreset: typeof databaseTiers[number];
@@ -150,7 +176,7 @@ function parseInitialReplicas(
     rows.push({
       name,
       region: typeof rec.region === 'string' ? rec.region : '',
-      tierPreset: rec.tierPreset === 'medium' ? 'medium' : 'small',
+      tierPreset: pick(rec.tierPreset, replicaTiers, 'small'),
       storageGb: String(specNumber(rec.storageGb) ?? fallbackStorageGb),
       availabilityType: rec.availabilityType === 'REGIONAL' ? 'REGIONAL' : 'ZONAL',
       ...(applied?.region !== undefined ? { appliedRegion: applied.region } : {}),
@@ -175,7 +201,7 @@ export function initialValues(resource?: WorkspaceResource, initialSpec?: Record
     exposure: exposureFromSpec(spec.ingress === undefined ? { ...spec, ingress: NEW_SERVICE_DEFAULTS.ingress } : spec) ?? DEFAULT_EXPOSURE,
     publicConfirmed: false,
     cpuPreset,
-    memoryPreset: cpuPreset === '1' && memoryPreset === '4Gi' ? '2Gi' : memoryPreset,
+    memoryPreset: nearestMemoryPreset(cpuPreset, memoryPreset),
     maxConcurrency: specNumber(spec.maxConcurrency)?.toString() ?? '',
     requestTimeoutSeconds: specNumber(spec.requestTimeoutSeconds)?.toString() ?? '',
     minInstances: String(specNumber(spec.minInstances) ?? NEW_SERVICE_DEFAULTS.minInstances),
@@ -183,6 +209,10 @@ export function initialValues(resource?: WorkspaceResource, initialSpec?: Record
     command: specList(spec.command).join('\n'),
     args: specList(spec.args).join('\n'),
     schedule: specText(spec.schedule) ?? '',
+    timeZone: (() => {
+      const saved = specText(spec.timeZone);
+      return !saved || saved === 'UTC' ? DEFAULT_SCHEDULE_TIME_ZONE : saved;
+    })(),
     databaseEngine: engine,
     databaseVersion: pick(databaseVersion(spec), engineVersions, DEFAULT_DATABASE_VERSIONS[engine]),
     tierPreset: pick(spec.tierPreset, databaseTiers, 'micro'),
@@ -306,12 +336,17 @@ export function buildSpec(kind: ResourceKind, values: FormValues): Record<string
     }
     case 'job': {
       const schedule = values.schedule.trim();
+      const timeZone = values.timeZone.trim();
+      const nonDefaultTimeZone = schedule && timeZone && timeZone !== DEFAULT_SCHEDULE_TIME_ZONE && timeZone !== 'UTC'
+        ? timeZone : undefined;
       const env = filledRows(values.env).map(row => ({ name: row.key.trim(), value: row.value }));
       const maxRetries = optionalWholeNumber(values.maxRetries);
       const taskTimeoutSeconds = optionalWholeNumber(values.taskTimeoutSeconds);
       return {
         name, command: lines(values.command), args: lines(values.args),
-        ...(schedule ? { schedule } : {}), cpuPreset, memoryPreset,
+        ...(schedule ? { schedule } : {}),
+        ...(nonDefaultTimeZone ? { timeZone: nonDefaultTimeZone } : {}),
+        cpuPreset, memoryPreset,
         ...(values.externalDatabaseIds.length > 0 ? { externalDatabaseIds: values.externalDatabaseIds } : {}),
         ...(env.length > 0 ? { env } : {}),
         ...(maxRetries === undefined ? {} : { maxRetries }),
@@ -462,8 +497,9 @@ export function validate(kind: ResourceKind, values: FormValues, databaseContext
       }
     }
   }
-  if ((kind === 'service' || kind === 'job') && values.cpuPreset === '1' && values.memoryPreset === '4Gi') {
-    return '4Gi of memory needs 2 vCPU. Choose 2 vCPU or less memory.';
+  if (kind === 'service' || kind === 'job') {
+    const sizingProblem = cpuMemoryProblem(values.cpuPreset, values.memoryPreset);
+    if (sizingProblem) return sizingProblem;
   }
   if ((kind === 'service' || kind === 'job') && values.externalDatabaseIds.length > 0) {
     if (values.externalDatabaseIds.length > 16) {
@@ -479,6 +515,8 @@ export function validate(kind: ResourceKind, values: FormValues, databaseContext
   if (kind === 'job' && values.schedule.trim()) {
     const problem = cronScheduleProblem(values.schedule);
     if (problem) return problem;
+    const timeZoneProblem = scheduleTimeZoneProblem(values.timeZone);
+    if (timeZoneProblem) return timeZoneProblem;
   }
   if (kind === 'database') {
     if (databaseContext?.appliedEngine && databaseContext.appliedEngine !== values.databaseEngine) {

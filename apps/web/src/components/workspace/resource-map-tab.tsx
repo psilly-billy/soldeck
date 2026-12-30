@@ -102,7 +102,7 @@ function ResourceDetails({ node, connections, nodes, onSelect, environment, envi
         {node.schedule && (
           <>
             <dt className="inline-flex items-center gap-1 text-muted-foreground"><Clock3 size={12} aria-hidden="true" />Schedule</dt>
-            <dd className="font-mono">{node.schedule} UTC</dd>
+            <dd className="font-mono">{node.schedule} {node.scheduleTimeZone && node.scheduleTimeZone !== 'Etc/UTC' ? node.scheduleTimeZone : 'UTC'}</dd>
           </>
         )}
         {node.runs && (

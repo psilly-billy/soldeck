@@ -35,7 +35,7 @@ export const ENVIRONMENT_RECORDS_FORMAT = 'soldeck-environment-records';
  * of each version are pinned in tests/records-copy.test.ts, so a new field does not pass the
  * tests until this number is raised with it.
  */
-export const ENVIRONMENT_RECORDS_FORMAT_VERSION = 7;
+export const ENVIRONMENT_RECORDS_FORMAT_VERSION = 8;
 
 /** `soldeck/<org>/<env>/records.json` in the environment's state bucket. */
 export function environmentRecordsKey(scope: { organizationId: string; environmentId: string }): string {
@@ -202,7 +202,7 @@ const SERVICE_SPEC_SHAPE: ShapeOf<ServiceSpec> = {
 
 const JOB_SPEC_SHAPE: ShapeOf<JobSpec> = {
   externalDatabaseIds: 'strings', name: 'string', computeDriver: 'string', command: 'strings', args: 'strings',
-  schedule: 'string', cpuPreset: 'string', memoryPreset: 'string', env: { array: { object: ENV_VAR_SHAPE } },
+  schedule: 'string', timeZone: 'string', cpuPreset: 'string', memoryPreset: 'string', env: { array: { object: ENV_VAR_SHAPE } },
   maxRetries: 'number', taskTimeoutSeconds: 'number',
 };
 

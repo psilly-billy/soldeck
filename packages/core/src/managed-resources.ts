@@ -12,8 +12,70 @@ import type { TopicSpec } from './topics';
  */
 export type ManagedResourceType = ManageableResourceType | 'topic';
 export type ComputeDriver = 'cloud_run';
-export const cpuPresets = ['1', '2'] as const;
-export const memoryPresets = ['512Mi', '1Gi', '2Gi', '4Gi'] as const;
+export const cpuPresets = ['1', '2', '4', '8'] as const;
+export const memoryPresets = ['512Mi', '1Gi', '2Gi', '4Gi', '8Gi', '16Gi', '32Gi'] as const;
+export type CpuPreset = typeof cpuPresets[number];
+export type MemoryPreset = typeof memoryPresets[number];
+
+/**
+ * The fewest CPUs each memory size runs with. Cloud Run's table
+ * (https://docs.cloud.google.com/run/docs/configuring/services/cpu, the same for jobs): 1 CPU up to
+ * 4 GiB, 2 up to 8 GiB, 4 up to 16 GiB, 6 up to 24 GiB, 8 up to 32 GiB. Soldeck offers no 6, so
+ * 32 GiB needs 8. 4 GiB with 1 CPU is Soldeck's own refusal, kept so every saved size stays valid:
+ * one CPU rarely makes use of that much memory, and 2 CPUs is the sensible pair.
+ */
+const MIN_CPU_FOR_MEMORY: Record<MemoryPreset, CpuPreset> = {
+  '512Mi': '1', '1Gi': '1', '2Gi': '1', '4Gi': '2', '8Gi': '2', '16Gi': '4', '32Gi': '8',
+};
+/** The least memory each CPU count runs with: Cloud Run asks at least 2 GiB for 4 CPUs and 4 GiB for 6 or 8. */
+const MIN_MEMORY_FOR_CPU: Record<CpuPreset, MemoryPreset> = { 1: '512Mi', 2: '512Mi', 4: '2Gi', 8: '4Gi' };
+
+/** A memory preset as people read it: 512 MiB, 4 GiB. */
+export function memoryPresetLabel(memory: MemoryPreset): string {
+  return memory.replace(/(Mi|Gi)$/, ' $1B');
+}
+
+function cpuWords(cpu: CpuPreset): string {
+  return cpu === '1' ? '1 CPU' : `${cpu} CPUs`;
+}
+
+/**
+ * Why Cloud Run (or Soldeck) would refuse this CPU and memory pair, naming what to choose instead,
+ * or null. The one rule for services and jobs, so the form, the parsers, the agent and the
+ * OpenTofu module never disagree.
+ */
+export function cpuMemoryProblem(cpuPreset: CpuPreset, memoryPreset: MemoryPreset): string | null {
+  const neededCpu = MIN_CPU_FOR_MEMORY[memoryPreset];
+  if (Number(cpuPreset) < Number(neededCpu)) {
+    return `${memoryPresetLabel(memoryPreset)} of memory needs at least ${cpuWords(neededCpu)}. `
+      + `Choose ${cpuWords(neededCpu)} or more, or less memory.`;
+  }
+  const neededMemory = MIN_MEMORY_FOR_CPU[cpuPreset];
+  if (memoryPresets.indexOf(memoryPreset) < memoryPresets.indexOf(neededMemory)) {
+    return `${cpuWords(cpuPreset)} need at least ${memoryPresetLabel(neededMemory)} of memory. `
+      + `Choose ${memoryPresetLabel(neededMemory)} or more, or fewer CPUs.`;
+  }
+  return null;
+}
+
+/** The memory sizes allowed with this CPU count, smallest first. */
+export function memoryPresetsFor(cpuPreset: CpuPreset): readonly MemoryPreset[] {
+  return memoryPresets.filter(memory => cpuMemoryProblem(cpuPreset, memory) === null);
+}
+
+/**
+ * The CPU and memory of a Service or Job request, or a refusal that says what to choose. Both
+ * parsers use it, so a size refused for one is refused for the other.
+ */
+export function parseCpuMemory(cpuPreset: unknown, memoryPreset: unknown): { cpuPreset: CpuPreset; memoryPreset: MemoryPreset } {
+  const cpu = cpuPresets.find(value => value === cpuPreset);
+  if (!cpu) throw new InvalidManagedResource(`Choose ${cpuPresets.slice(0, -1).join(', ')} or ${cpuPresets.at(-1)} CPUs.`);
+  const memory = memoryPresets.find(value => value === memoryPreset);
+  if (!memory) throw new InvalidManagedResource(`Choose a memory size of ${memoryPresets.slice(0, -1).join(', ')} or ${memoryPresets.at(-1)}.`);
+  const problem = cpuMemoryProblem(cpu, memory);
+  if (problem) throw new InvalidManagedResource(problem);
+  return { cpuPreset: cpu, memoryPreset: memory };
+}
 
 export interface ServiceSpec {
   externalDatabaseIds?: string[];
@@ -727,10 +789,7 @@ export function parseServiceSpec(input: unknown): ServiceSpec {
   if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) {
     throw new InvalidManagedResource('Enter a port between 1 and 65535.');
   }
-  if (!cpuPreset || !memoryPreset || !cpuPresets.includes(cpuPreset) || !memoryPresets.includes(memoryPreset) ||
-      (cpuPreset === '1' && memoryPreset === '4Gi')) {
-    throw new InvalidManagedResource('Choose a supported CPU and memory combination.');
-  }
+  const size = parseCpuMemory(cpuPreset, memoryPreset);
   if (typeof minInstances !== 'number' || typeof maxInstances !== 'number' ||
       !Number.isInteger(minInstances) || !Number.isInteger(maxInstances) ||
       minInstances < 0 || maxInstances < 1 || maxInstances > 1000 || minInstances > maxInstances) {
@@ -766,7 +825,7 @@ export function parseServiceSpec(input: unknown): ServiceSpec {
     ...(externalDatabaseIds === undefined ? {} : { externalDatabaseIds }),
     ...(maxConcurrency === undefined ? {} : { maxConcurrency }),
     ...(requestTimeoutSeconds === undefined ? {} : { requestTimeoutSeconds }),
-    name, port, cpuPreset, memoryPreset, minInstances, maxInstances, ingress,
+    name, port, cpuPreset: size.cpuPreset, memoryPreset: size.memoryPreset, minInstances, maxInstances, ingress,
     // Stored only when true, so existing specs and their comparisons are unchanged.
     ...(allowUnauthenticated === true ? { allowUnauthenticated: true } : {}),
     // Stored only when there are some, so specs stored before this field existed compare equal.

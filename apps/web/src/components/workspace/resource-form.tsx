@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { LoaderCircle, ShieldCheck, Workflow } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
@@ -27,6 +27,7 @@ import {
   bucketEditRisks, jobEditRisks, sameManagedSpec, type EditRisk,
 } from '../../../../../packages/core/src/managed-edits';
 import { serviceUrlEnvVarName } from '../../../../../packages/core/src/managed-resources';
+import { DEFAULT_SCHEDULE_TIME_ZONE, scheduleTimeZones } from '../../../../../packages/core/src/schedule-time-zones';
 import { databaseTiersIn } from '../../../../../packages/core/src/cloud-sql-tiers';
 import { useProjectAccess } from '@/components/project-access';
 import { BucketSettingsFields, EditRiskConfirmations, JobRunSettingsFields, type SetField } from './job-bucket-fields';
@@ -38,6 +39,7 @@ import {
   cpuPresets,
   databaseTiers,
   memoryPresets,
+  memoryPresetsFor,
 } from './model';
 import { Field, InlineAlert, KindIcon } from './primitives';
 import { CostEstimatePanel } from './cost-estimate-panel';
@@ -53,6 +55,7 @@ import { useWorkspace, type ResourceFormState } from './workspace-context';
 import {
   initialValues, parseJobOrBucket, type FormValues, formDomains, wholeNumber, validate, buildSpec, pick, CREATE_DESCRIPTION,
   NAME_PATTERN_ATTRIBUTE, PLACEHOLDER, CRON_PATTERN_ATTRIBUTE, TIER_DETAIL, BINDING_HINT,
+  nearestMemoryPreset, memoryHintForCpu, formatOptionList,
 } from './resource-form-model';
 import {
   type WorkloadOption, type ExternalDatabaseOption, ExternalDatabaseBindings, BoundWorkloads,
@@ -311,6 +314,16 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
           ? '3 to 48 lowercase letters, numbers or hyphens, starting with a letter. Bucket names are shared across all of Google Cloud, so pick a unique one.'
           : 'Up to 48 lowercase letters, numbers or hyphens, starting with a letter.';
 
+  const allowedMemory = memoryPresetsFor(values.cpuPreset);
+  const hasSchedule = values.schedule.trim() !== '';
+  const timeZoneOptions = useMemo(() => {
+    const zones = scheduleTimeZones().filter(zone => zone !== DEFAULT_SCHEDULE_TIME_ZONE);
+    if (values.timeZone && values.timeZone !== DEFAULT_SCHEDULE_TIME_ZONE && !zones.includes(values.timeZone)) {
+      return [values.timeZone, ...zones];
+    }
+    return zones;
+  }, [values.timeZone]);
+
   const sizing = (
     <>
       <Field label="CPU">
@@ -321,21 +334,20 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
             setValues(current => ({
               ...current,
               cpuPreset,
-              // 1 vCPU cannot be combined with 4Gi.
-              memoryPreset: cpuPreset === '1' && current.memoryPreset === '4Gi' ? '2Gi' : current.memoryPreset,
+              memoryPreset: nearestMemoryPreset(cpuPreset, current.memoryPreset),
             }));
           }}
         >
           {cpuPresets.map(cpu => <NativeSelectOption key={cpu} value={cpu}>{cpu} vCPU</NativeSelectOption>)}
         </NativeSelect>
       </Field>
-      <Field label="Memory" hint={values.cpuPreset === '1' ? '4Gi needs 2 vCPU.' : undefined}>
+      <Field label="Memory" hint={memoryHintForCpu(values.cpuPreset)}>
         <NativeSelect
           value={values.memoryPreset}
           onChange={event => set('memoryPreset', pick(event.target.value, memoryPresets, '512Mi'))}
         >
           {memoryPresets.map(memory => (
-            <NativeSelectOption key={memory} value={memory} disabled={memory === '4Gi' && values.cpuPreset === '1'}>
+            <NativeSelectOption key={memory} value={memory} disabled={!allowedMemory.includes(memory)}>
               {memory}
             </NativeSelectOption>
           ))}
@@ -547,8 +559,8 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
                 <Field
                   label="Schedule"
                   optional
-                  hint="Five-field cron in UTC, such as 0 2 * * * for every day at 02:00. Leave blank to run on demand only."
-                  className="sm:col-span-2"
+                  hint="Five-field cron, such as 0 2 * * * for every day at 02:00. Leave blank to run on demand only."
+                  className={hasSchedule ? undefined : 'sm:col-span-2'}
                 >
                   <Input
                     value={values.schedule}
@@ -561,6 +573,23 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
                     className={MONO_INPUT}
                   />
                 </Field>
+                {hasSchedule && (
+                  <Field
+                    label="Time zone"
+                    hint="Wall-clock time for the schedule, including daylight saving."
+                  >
+                    <NativeSelect
+                      value={values.timeZone}
+                      disabled={submitting}
+                      onChange={event => set('timeZone', event.target.value)}
+                    >
+                      <NativeSelectOption value={DEFAULT_SCHEDULE_TIME_ZONE}>UTC</NativeSelectOption>
+                      {timeZoneOptions.map(zone => (
+                        <NativeSelectOption key={zone} value={zone}>{zone}</NativeSelectOption>
+                      ))}
+                    </NativeSelect>
+                  </Field>
+                )}
                 {sizing}
                 <JobRunSettingsFields values={values} set={setJobBucket} disabled={submitting} />
                 {workloadTopicVars.length > 0 && (
@@ -629,7 +658,7 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
                   </NativeSelect>
                 </Field>
                 <Field label="Machine size"
-                  hint={offeredTiers.length < databaseTiers.length ? `Cloud SQL offers only ${offeredTiers.join(' and ')} in ${target.defaultRegion}.` : undefined}>
+                  hint={offeredTiers.length < databaseTiers.length ? `Cloud SQL offers only ${formatOptionList(offeredTiers)} in ${target.defaultRegion}.` : undefined}>
                   <NativeSelect value={values.tierPreset} onChange={event => set('tierPreset', pick(event.target.value, databaseTiers, 'micro'))}>
                     {databaseTiers.map(tier => (
                       <NativeSelectOption key={tier} value={tier}

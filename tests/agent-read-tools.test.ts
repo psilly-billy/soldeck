@@ -155,7 +155,7 @@ describe('get_environment', () => {
         variables: ['API_URL', 'PAYMENT_TOKEN'],
       },
     }]);
-    expect(view?.jobs).toEqual([{ name: 'nightly', status: 'healthy', settings: { cpu: '1', memory: '512Mi', schedule: '0 3 * * *', variables: ['MODE'] } }]);
+    expect(view?.jobs).toEqual([{ name: 'nightly', status: 'healthy', settings: { cpu: '1', memory: '512Mi', schedule: '0 3 * * *', timeZone: 'Etc/UTC', variables: ['MODE'] } }]);
     expect(view?.databases).toEqual([
       { name: 'main-db', status: 'healthy', settings: { engine: 'PostgreSQL', postgresVersion: '16', tier: 'small', storageGb: 10, deletionProtection: true } },
       { name: 'shop-db', status: 'healthy', settings: {

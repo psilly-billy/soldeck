@@ -1,13 +1,20 @@
 import {
-  parseExternalDatabaseIds, cpuPresets, InvalidManagedResource, memoryPresets, parseWorkloadEnv, WORKLOAD_ENV_LIMITS,
-  workloadEnvVarNameProblem, type ComputeDriver, type WorkloadEnvVar,
+  parseExternalDatabaseIds, InvalidManagedResource, parseCpuMemory, parseWorkloadEnv, WORKLOAD_ENV_LIMITS,
+  workloadEnvVarNameProblem, type ComputeDriver, type cpuPresets, type memoryPresets, type WorkloadEnvVar,
 } from './managed-resources';
 import { cronScheduleProblem } from './cron-schedule';
+import { scheduleTimeZoneProblem, storedScheduleTimeZone } from './schedule-time-zones';
 import {
   type DatabaseEngine, MAX_CONNECTIONS_RANGE, mysqlMajorVersion, POSTGRES_ONLY_DATABASE_SETTINGS, postgresOnlySettingMessage,
 } from './database-engines';
 
-export const databaseTiers = ['micro', 'small', 'medium'] as const;
+export const databaseTiers = ['micro', 'small', 'medium', 'large', 'xlarge'] as const;
+/**
+ * The sizes a read replica may have: every dedicated-core size. A replica serves reads that would
+ * otherwise load the primary, so the shared-core micro size, with a fraction of one CPU, is not
+ * offered. A replica's size is chosen on its own: it need not match its primary's.
+ */
+export const replicaTiers = ['small', 'medium', 'large', 'xlarge'] as const;
 export const databaseAvailabilityTypes = ['ZONAL', 'REGIONAL'] as const;
 /**
  * What a new database gets for each setting the request leaves out. Point-in-time recovery and
@@ -78,7 +85,7 @@ export type ManagedExtraType = typeof managedExtraTypes[number];
 export interface DatabaseReadReplicaSpec {
   name: string;
   region?: string;
-  tierPreset: 'small' | 'medium';
+  tierPreset: typeof replicaTiers[number];
   storageGb: number;
   availabilityType?: 'ZONAL' | 'REGIONAL';
 }
@@ -286,6 +293,12 @@ export interface JobSpec {
   command: string[];
   args: string[];
   schedule?: string;
+  /**
+   * The tz database name the schedule's times are read in. Only with `schedule`. Missing means
+   * Etc/UTC (`DEFAULT_SCHEDULE_TIME_ZONE`), which every Job had before it could be chosen; Etc/UTC
+   * and UTC are stored as missing, so equal settings compare equal.
+   */
+  timeZone?: string;
   cpuPreset: typeof cpuPresets[number];
   memoryPreset: typeof memoryPresets[number];
   /** Plain environment variables, in order. Missing means none. Use a Secret for sensitive values. */
@@ -467,7 +480,7 @@ export function parseDatabaseSpec(input: unknown): DatabaseSpec {
     }
     return {
       name, ...(region === undefined ? {} : { region }),
-      tierPreset: preset(replica.tierPreset, ['small', 'medium'] as const, 'read replica tier'),
+      tierPreset: preset(replica.tierPreset, replicaTiers, 'read replica tier'),
       storageGb: databaseInteger(replica.storageGb, storageGb, 65536, 'read replica storage size in GB'),
       availabilityType: preset(replica.availabilityType === undefined ? 'ZONAL' : replica.availabilityType,
         databaseAvailabilityTypes, 'read replica availability type'),
@@ -679,7 +692,7 @@ const parseJobEnv = parseWorkloadEnv;
 
 export function parseJobSpec(input: unknown): JobSpec {
   const {
-    externalDatabaseIds: externalIds, name, computeDriver = 'cloud_run', command = [], args = [], schedule, cpuPreset, memoryPreset,
+    externalDatabaseIds: externalIds, name, computeDriver = 'cloud_run', command = [], args = [], schedule, timeZone, cpuPreset, memoryPreset,
     env, maxRetries, taskTimeoutSeconds,
   } = fields(input);
   if (computeDriver !== 'cloud_run') throw new InvalidManagedResource('Choose the Cloud Run compute driver.');
@@ -689,9 +702,13 @@ export function parseJobSpec(input: unknown): JobSpec {
     const problem = cronScheduleProblem(schedule);
     if (problem) throw new InvalidManagedResource(problem);
   }
-  const cpu = preset(cpuPreset, cpuPresets, 'CPU preset');
-  const memory = preset(memoryPreset, memoryPresets, 'memory preset');
-  if (cpu === '1' && memory === '4Gi') throw new InvalidManagedResource('Choose a supported CPU and memory combination.');
+  if (timeZone !== undefined && timeZone !== null) {
+    if (schedule === undefined) throw new InvalidManagedResource('A time zone needs a schedule. Add a schedule, or remove the time zone.');
+    const problem = scheduleTimeZoneProblem(timeZone);
+    if (problem) throw new InvalidManagedResource(problem);
+  }
+  const zone = typeof timeZone === 'string' ? storedScheduleTimeZone(timeZone) : undefined;
+  const { cpuPreset: cpu, memoryPreset: memory } = parseCpuMemory(cpuPreset, memoryPreset);
   const externalDatabaseIds = parseExternalDatabaseIds(externalIds);
   const envVars = parseJobEnv(env);
   const { min: retryMin, max: retryMax } = JOB_LIMITS.maxRetries;
@@ -702,6 +719,8 @@ export function parseJobSpec(input: unknown): JobSpec {
   return { ...(externalDatabaseIds === undefined ? {} : { externalDatabaseIds }), name: nameOf(name), computeDriver, command: stringList(command, 'Command'),
     args: stringList(args, 'Arguments'), cpuPreset: cpu, memoryPreset: memory,
     ...(schedule === undefined ? {} : { schedule: schedule.trim() }),
+    // Stored only when not the default, so a Job saved before time zones existed compares equal.
+    ...(zone === undefined ? {} : { timeZone: zone }),
     ...(envVars ? { env: envVars } : {}),
     ...(retries === undefined ? {} : { maxRetries: retries }),
     ...(timeout === undefined ? {} : { taskTimeoutSeconds: timeout }) };
