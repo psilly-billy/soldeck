@@ -49,7 +49,17 @@ const TYPE_LABELS: Record<string, string> = {
   google_compute_target_http_proxy: 'Load balancer HTTP proxy',
   google_compute_global_forwarding_rule: 'Load balancer port',
   google_dns_record_set: 'DNS record',
+  google_dns_managed_zone: 'Private DNS zone',
   google_service_account: 'Service account',
+};
+
+/** Blocks of one resource type that the worker labels on their own (planResourceLabel). */
+const BLOCK_LABELS: Record<string, string> = {
+  'google_cloud_run_v2_service_iam_member.service_invoker': 'permission to call',
+  'google_cloud_run_v2_service_iam_member.public_invoker': 'public access',
+  'google_dns_record_set.run_app': 'private DNS record for run.app',
+  'google_dns_record_set.run_app_wildcard': 'private DNS record for every run.app address',
+  'google_dns_managed_zone.run_app': 'private DNS zone for run.app',
 };
 
 /** Sentences the worker adds around the provider error. None of them help the operator decide. */
@@ -79,7 +89,11 @@ export function cleanRecoveryError(message: string | null | undefined): string |
 function refusedResource(message: string, lookup: RecoveryNameLookup): string | null {
   const match = ADDRESS.exec(message);
   if (!match) return null;
-  const [, type, , key] = match;
+  const [, type, block, key] = match;
+  const own = BLOCK_LABELS[`${type.toLowerCase()}.${block.toLowerCase()}`];
+  // A grant's key starts with the id of the Service it is on (`<service>` or `<service>/service/<caller>`).
+  const on = type.toLowerCase().endsWith('_iam_member') && key ? lookup(key.split('/')[0])?.name : undefined;
+  if (own) return `the ${own}${on ? ` on the Service ${on}` : ''}`;
   const known = key ? lookup(key) : undefined;
   const label = known?.kindLabel ?? TYPE_LABELS[type.toLowerCase()] ?? 'resource';
   if (known) return `the ${label} ${known.name}`;

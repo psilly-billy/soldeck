@@ -16,7 +16,7 @@ The forms for a database, a service and a deploy from an image, the blueprint la
 | Resource | What the estimate counts |
 |---|---|
 | Cloud SQL database | Machine size, storage, Regional HA (about twice zonal), and each read replica in its own region. With automatic storage increases, also the growth limit and what the disk costs at that size, or that it has no limit. Point-in-time recovery adds no fixed charge, and the estimate says so. |
-| Cloud Run service | Each minimum instance above 0, kept warm all month at Google's idle price. With **CPU always allocated**, each minimum instance is kept running all month at Google's instance-based price instead (for 1 vCPU and 2Gi: about $58 a month in Tier 1 regions, about $69 in Tier 2). With 0 minimum instances: "charged by use". |
+| Cloud Run service | Each minimum instance above 0, kept warm all month at Google's idle price. With **CPU always allocated**, each minimum instance is kept running all month at Google's instance-based price instead (for 1 vCPU and 2Gi: about $58 a month in Tier 1 regions, about $69 in Tier 2). With 0 minimum instances: "charged by use". When an environment has an Internal service with callers, Soldeck creates one private Cloud DNS zone for `run.app` (about $0.20 a month). |
 | Job with a schedule | The Cloud Scheduler job, $0.10 a month (the first 3 in a billing account are free). |
 | Secret with a value | About $0.06 a month per version (the first 6 are free). |
 | Bucket, job without a schedule | "charged by use". |

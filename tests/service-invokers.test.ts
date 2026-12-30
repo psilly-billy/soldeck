@@ -40,9 +40,11 @@ describe('the Service spec', () => {
     expect(parseServiceSpec({ ...authenticated, name: 'w', allowUnauthenticated: true, invokers: ['a'] }).invokers).toEqual(['a']);
   });
 
-  it('refuses callers for an Internal service, itself, and anything that is not a service name', () => {
-    expect(() => parseServiceSpec({ ...base, ingress: 'private', name: 'w', invokers: ['a'] })).toThrow(/Authenticated or Public/);
+  it('keeps callers for an Internal service, and refuses itself and anything that is not a service name', () => {
+    // Its callers reach it through the environment's private network (tests/private-service-calls.test.ts).
+    expect(parseServiceSpec({ ...base, ingress: 'private', name: 'w', invokers: ['a'] }).invokers).toEqual(['a']);
     expect(() => parseServiceSpec({ ...authenticated, name: 'w', invokers: ['w'] })).toThrow(InvalidManagedResource);
+    expect(() => parseServiceSpec({ ...base, ingress: 'private', name: 'w', invokers: ['w'] })).toThrow(InvalidManagedResource);
     for (const invokers of ['a', ['A'], ['a b'], [1], Array.from({ length: 21 }, (_, index) => `s${index}`)]) {
       expect(() => parseServiceSpec({ ...authenticated, name: 'w', invokers })).toThrow(InvalidManagedResource);
     }
@@ -136,9 +138,9 @@ test('a Service accepts only services of its environment as callers and plans th
       .rejects.toThrow(/no-such-service is not a service Soldeck created in this environment/);
     await expect(service.upsertService(other.id, { ...spec, invokers: ['shop-api'] }))
       .rejects.toThrow(/shop-api is not a service Soldeck created in this environment/);
-    // Refused while the request is read, before anything is stored.
+    // The same for an Internal service: its callers must be services of its environment too.
     await expect(service.upsertService(other.id, { ...base, ingress: 'private', name: 'lonely', invokers: ['shop-api'] }))
-      .rejects.toThrow(/Authenticated or Public/);
+      .rejects.toThrow(/shop-api is not a service Soldeck created in this environment/);
     expect(await service.listForEnvironment(other.id)).toEqual([]);
 
     // A service of the same environment is accepted.

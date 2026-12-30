@@ -103,8 +103,9 @@ export interface ServiceSpec {
   /**
    * Services in the same Environment that may call this one, by name, sorted. Soldeck grants each
    * one's service account the Cloud Run invoker role on this service only, and gives each one this
-   * service's address in `serviceUrlEnvVarName(this name)`. Missing means none. Needs Authenticated
-   * or Public: an Internal service does not accept calls from another Cloud Run service.
+   * service's address in `serviceUrlEnvVarName(this name)`. Missing means none. When this service
+   * is Internal, each caller is also attached to the environment's private network, which reaches
+   * the run.app address through Private Google Access (private-service-calls.ts).
    */
   invokers?: string[];
   /**
@@ -812,7 +813,7 @@ export function parseServiceSpec(input: unknown): ServiceSpec {
   if (allowUnauthenticated === true && ingress !== 'public') {
     throw new InvalidManagedResource('A Public service must accept traffic from the internet. Choose public ingress, or turn off access without sign-in.');
   }
-  const invokers = parseServiceInvokers((input as { invokers?: unknown }).invokers, name, ingress);
+  const invokers = parseServiceInvokers((input as { invokers?: unknown }).invokers, name);
   const ownUrlEnv = parseOwnUrlEnv((input as { ownUrlEnv?: unknown }).ownUrlEnv, env);
   const { cpuAlwaysAllocated } = input as Partial<ServiceSpec>;
   if (cpuAlwaysAllocated !== undefined && typeof cpuAlwaysAllocated !== 'boolean') {
@@ -944,10 +945,10 @@ export function ownUrlEnvClash(name: string): string {
 
 /**
  * The services that may call a service: names of other services, each once, sorted. Undefined when
- * there are none. An Internal service accepts requests only from the project's network, and a
- * Cloud Run service calls another over the internet, so the grant would never be used: refused.
+ * there are none. Any ingress: the callers of an Internal service reach it through the
+ * environment's private network (private-service-calls.ts).
  */
-function parseServiceInvokers(input: unknown, serviceName: string, ingress: ServiceSpec['ingress']): string[] | undefined {
+function parseServiceInvokers(input: unknown, serviceName: string): string[] | undefined {
   if (input === undefined || input === null) return undefined;
   if (!Array.isArray(input) || input.length > MAX_SERVICE_INVOKERS ||
       input.some(item => typeof item !== 'string' || !/^[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(item))) {
@@ -955,12 +956,7 @@ function parseServiceInvokers(input: unknown, serviceName: string, ingress: Serv
   }
   if (input.includes(serviceName)) throw new InvalidManagedResource('A service does not need permission to call itself.');
   const invokers = [...new Set(input as string[])].sort();
-  if (!invokers.length) return undefined;
-  if (ingress !== 'public') {
-    throw new InvalidManagedResource('Other services can call this service only when it is Authenticated or Public. '
-      + 'An Internal service accepts requests only from the project\'s network, and a Cloud Run service calls another over the internet.');
-  }
-  return invokers;
+  return invokers.length ? invokers : undefined;
 }
 
 const PROVISIONING_UNAVAILABLE = 'Provisioning is not available on this worker. Run the worker with Google Cloud access; it keeps OpenTofu state in a bucket inside each connected project.';

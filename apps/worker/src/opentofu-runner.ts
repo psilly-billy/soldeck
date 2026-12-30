@@ -117,14 +117,9 @@ import {
 import type { RunCommand, Target } from './opentofu-runner-base';
 import { OpenTofuDestroyRunner } from './opentofu-destroy-runner';
 import {
-  apisOffForExistingResources,
-  apisToTurnOnNote,
-  apisTurnedOnNote,
-  previewWithoutReadingNote,
-  recordsBucketSetupPlan,
-  requiredApisForResources,
+  apisOffForExistingResources, apisToTurnOnNote, apisTurnedOnNote, previewWithoutReadingNote, recordsBucketSetupPlan, requiredApisForResources,
 } from './opentofu-google-apis';
-import { buildOpenTofuVariables, computeDesiredRuntimeSqlBindings, preserveDatabaseDiskGrowth } from './opentofu-variables';
+import { buildOpenTofuVariables, computeDesiredRuntimeSqlBindings, preserveDatabaseDiskGrowth, variablesWithState } from './opentofu-variables';
 import {
   assertNoLockedBucketDeletion,
   assertNoStoppedDatabaseUpdate,
@@ -224,6 +219,7 @@ export class GcpOpenTofuStructuralAdapter extends OpenTofuDestroyRunner implemen
     return this.run(environment, this.moduleDirectory, resources, async (cwd, run, token) => {
       await assertBackendUnlocked(store, backend, { installId: environment.installId });
       let { version: plannedState, values: stored } = await readBackendState(store, backend);
+      const variablesOf = variablesWithState(environment, stored); // A private network it has stays until teardown.
       const planArgs = ['plan', '-json', '-input=false', '-lock-timeout=60s', ...(previewedWithoutReading.length ? ['-refresh=false'] : []), '-out=' + planFile];
       // With the Cloud Run API off the live variables of a Service cannot be read (above): the ones
       // kept at Soldeck's last apply are taken from the stored state instead, so they are not removed.
@@ -250,11 +246,11 @@ export class GcpOpenTofuStructuralAdapter extends OpenTofuDestroyRunner implemen
       // A service whose plan would only clear its deployed revision's name keeps that name: planned
       // again, it has no change, so Cloud Run makes no new, identical revision.
       let keptNames = new Map<string, string>();
-      let written = resources;
+      let written: readonly PlannedResource[] | null = variablesOf.keepsNetwork ? null : resources;
       const plan = async () => {
         if (planned !== written || keptNames.size) {
           written = planned;
-          const variables = buildOpenTofuVariables(environment, planned) as { services?: Record<string, Record<string, unknown>> };
+          const variables = variablesOf(planned) as { services?: Record<string, Record<string, unknown>> };
           for (const [key, name] of keptNames) if (variables.services?.[key]) variables.services[key].revision = name;
           await writePrivateFile(join(cwd, varsFile), JSON.stringify(variables));
         }
@@ -283,7 +279,7 @@ export class GcpOpenTofuStructuralAdapter extends OpenTofuDestroyRunner implemen
         try {
           const attemptVars = 'unfinished.tfvars.json';
           await writePrivateFile(join(cwd, attemptVars),
-            JSON.stringify(buildOpenTofuVariables(environment, preserveDatabaseDiskGrowth([...withAttempts], new Map(sizes)))));
+            JSON.stringify(variablesOf(preserveDatabaseDiskGrowth([...withAttempts], new Map(sizes)))));
           await run([...planArgs.filter(arg => !arg.startsWith('-out=') && arg !== '-refresh=false'), '-refresh=false',
             '-var-file=' + attemptVars, '-out=unfinished.tfplan']);
           return parseTofuPlanView(await run(['show', '-json', 'unfinished.tfplan'])) as PlanViewWithDrift;
@@ -308,10 +304,10 @@ export class GcpOpenTofuStructuralAdapter extends OpenTofuDestroyRunner implemen
       const deleting = environment.action === 'destroy' && tried.size
         ? (environment.attemptedSpecs ?? []).filter(resource => resource.id === environment.resourceId).at(-1) : undefined;
       if (deleting) {
-        await writePrivateFile(join(cwd, varsFile), JSON.stringify(buildOpenTofuVariables(environment, [...resources, deleting])));
+        await writePrivateFile(join(cwd, varsFile), JSON.stringify(variablesOf([...resources, deleting])));
         await run([...planArgs.filter(arg => !arg.startsWith('-out=')), '-out=lost-before-delete.tfplan']);
         await adopt(parseTofuPlanView(await run(['show', '-json', 'lost-before-delete.tfplan'])));
-        await writePrivateFile(join(cwd, varsFile), JSON.stringify(buildOpenTofuVariables(environment, written)));
+        await writePrivateFile(join(cwd, varsFile), JSON.stringify(variablesOf(written ?? resources)));
       }
       let current = await plan();
       if (environment.action !== 'destroy' && tried.size && await adopt(current.parsed)) current = await plan();

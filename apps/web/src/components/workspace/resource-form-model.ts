@@ -324,8 +324,8 @@ export function buildSpec(kind: ResourceKind, values: FormValues): Record<string
         ...(values.externalDatabaseIds.length > 0 ? { externalDatabaseIds: values.externalDatabaseIds } : {}),
         // Always sent, so removing the last variable removes it in Google Cloud too.
         env: serviceEnvFromRows(values.env),
-        // Always sent, so clearing the last one removes its permission too. Internal allows none.
-        invokers: values.exposure === 'internal' ? [] : values.invokers,
+        // Always sent, so clearing the last one removes its permission too.
+        invokers: values.invokers,
         domains,
         // Always sent with domains: true only when ticked and at least one domain is entered.
         domainsOnly: domains.length > 0 && values.domainsOnly,

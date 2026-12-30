@@ -131,6 +131,10 @@ export const PROJECT_VISIBLE_PERMISSION = 'resourcemanager.projects.get';
  * - `pubsub.topics.create` (`PUBSUB_TOPIC_PERMISSION`): adding a topic to an environment. One
  *   permission stands for the set a topic needs (its subscriptions and their grants): the roles that
  *   hold it (`roles/pubsub.editor`, `roles/pubsub.admin`, Editor, Owner) hold the others it uses.
+ * - `dns.managedZones.create` (`PRIVATE_DNS_ZONE_PERMISSION`): giving an Internal service its first
+ *   caller, which creates the environment's private DNS zone for run.app
+ *   (packages/core/src/private-service-calls.ts). The roles that hold it (`roles/dns.admin`, Editor,
+ *   Owner) also hold `dns.networks.bindPrivateDNSZone` and the record permissions the zone needs.
  *
  * A cached answer stored before a permission was added here does not say whether the account holds
  * it. Such a permission is listed in `GcpProjectAccess.unknown` and is never gated on until Google
@@ -141,6 +145,8 @@ export const NETWORK_CLEANUP_PERMISSION = 'compute.networks.removePeering';
 export const LOAD_BALANCER_PERMISSION = 'compute.globalForwardingRules.create';
 /** Adding a topic to an environment (packages/core/src/topics.ts). */
 export const PUBSUB_TOPIC_PERMISSION = 'pubsub.topics.create';
+/** An Internal service's first caller creates the environment's private DNS zone (packages/core/src/private-service-calls.ts). */
+export const PRIVATE_DNS_ZONE_PERMISSION = 'dns.managedZones.create';
 /** "Delete project" in the project's Danger zone (packages/core/src/project-deletion.ts). */
 export const PROJECT_DELETE_CHECKED_PERMISSION = 'resourcemanager.projects.delete';
 /** Disable and Enable on a service account (apps/web/src/components/workspace/iam-tab.tsx). */
@@ -149,7 +155,7 @@ export const SERVICE_ACCOUNT_ENABLE_PERMISSION = 'iam.serviceAccounts.enable';
 export const EXTRA_CHECKED_PERMISSIONS: readonly string[] = [
   'cloudscheduler.jobs.delete', NETWORK_CLEANUP_PERMISSION, PROJECT_DELETE_CHECKED_PERMISSION,
   SERVICE_ACCOUNT_DISABLE_PERMISSION, SERVICE_ACCOUNT_ENABLE_PERMISSION, LOAD_BALANCER_PERMISSION,
-  PUBSUB_TOPIC_PERMISSION,
+  PUBSUB_TOPIC_PERMISSION, PRIVATE_DNS_ZONE_PERMISSION,
 ];
 
 /** Every permission Soldeck asks Google about, de-duplicated, in a stable order. */

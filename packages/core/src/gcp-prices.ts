@@ -80,6 +80,13 @@ export const GLOBAL_PRICES = {
   pubsubDeliveryTib: 40,
   /** Pub/Sub message delivery free each month, per billing account, in GiB (same page). */
   pubsubFreeGib: 10,
+  /**
+   * A Cloud DNS managed zone, a month, for the first 25 zones of a billing account (the page lists
+   * $0.000273973 per hour; its own examples count $0.20 a zone a month), charged whether or not the
+   * zone is queried. Queries are charged by use and there is no free tier. Read 2026-12-30 from
+   * https://cloud.google.com/dns/pricing.
+   */
+  dnsManagedZone: 0.2,
 } as const;
 
 /**

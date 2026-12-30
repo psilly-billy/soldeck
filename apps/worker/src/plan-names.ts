@@ -4,6 +4,7 @@
  */
 import type { PlannedResource } from '../../../packages/core/src/managed-resources';
 import { TOPIC_PLAN_LABELS } from '../../../packages/core/src/topics';
+import { PRIVATE_CALLS_PLAN_LABELS } from '../../../packages/core/src/private-service-calls';
 import type { TofuPlanView } from '@soldeck/gcp/structural-apply-recovery';
 
 export const resourceLabels = new Map([
@@ -25,6 +26,7 @@ export const resourceLabels = new Map([
   ['google_compute_target_http_proxy', 'Load balancer HTTP proxy (redirects to HTTPS)'],
   ['google_compute_global_forwarding_rule', 'Load balancer port'],
   ['google_dns_record_set', 'DNS record for domain'],
+  ['google_dns_managed_zone', PRIVATE_CALLS_PLAN_LABELS.zone],
   ['google_service_account', 'Service Account'],
   ['google_cloud_run_v2_job_iam_member', 'Scheduler invocation grant'],
   ['google_cloud_run_v2_service_iam_member', 'Public access (anyone on the internet, allUsers) for Service'],
@@ -48,6 +50,9 @@ export function planResourceLabel(type: string, resourceName?: string): string {
   if (type === 'google_compute_url_map' && resourceName === 'lb_redirect') return 'Load balancer redirect from HTTP to HTTPS';
   if (type === 'google_compute_global_forwarding_rule' && resourceName === 'lb_https') return 'Load balancer port 443 (HTTPS)';
   if (type === 'google_compute_global_forwarding_rule' && resourceName === 'lb_http') return 'Load balancer port 80 (redirects to HTTPS)';
+  // The records of the private run.app zone ("Calls to Internal services" in infra/opentofu/serverless-core/main.tf).
+  if (type === 'google_dns_record_set' && resourceName === 'run_app') return PRIVATE_CALLS_PLAN_LABELS.apexRecord;
+  if (type === 'google_dns_record_set' && resourceName === 'run_app_wildcard') return PRIVATE_CALLS_PLAN_LABELS.wildcardRecord;
   // "Permission to call Service worker for Service api": the caller's service account gets the invoker role.
   if (type === 'google_cloud_run_v2_service_iam_member' && resourceName === 'service_invoker') {
     return 'Permission to call (Cloud Run invoker) Service';

@@ -234,6 +234,9 @@ export const FIELDS: Record<string, Record<string, Field>> = {
   google_compute_target_http_proxy: { name: 'name', description: 'description' },
   google_compute_global_forwarding_rule: { name: 'name', description: 'description', port_range: 'port' },
   google_dns_record_set: { name: 'name', managed_zone: 'dnsZone', ttl: 'ttl', rrdatas: 'address' },
+  google_dns_managed_zone: {
+    name: 'name', description: 'description', visibility: 'zoneVisibility', private_visibility_config: 'zoneNetworks',
+  },
   google_service_account: {
     account_id: 'name', display_name: 'displayName', description: 'description', disabled: 'disabled',
   },
@@ -373,6 +376,7 @@ const CREATE_SUMMARY: Record<string, string[]> = {
   google_compute_global_address: ['prefix_length'],
   google_compute_managed_ssl_certificate: ['managed.domains'],
   google_dns_record_set: ['managed_zone'],
+  google_dns_managed_zone: ['visibility'],
   google_pubsub_subscription: ['push_config.push_endpoint'],
 };
 
@@ -785,6 +789,8 @@ function createLines(change: PlanResourceChange): string[] {
     if (path === (mysqlInstance(after) ? PITR_PATH : BINARY_LOG_PATH)) return [];
     // Only a private range has a size. A public address (the load balancer's) is one address.
     if (field.setting === 'rangeSize' && pick(after, 'address_type') !== 'INTERNAL') return [];
+    // Only a domain's record sits in the person's zone; the run.app records are in Soldeck's own zone, named by their label.
+    if (field.setting === 'dnsZone' && change.name !== 'lb') return [];
     const value = field.read(pick(after, path));
     // CPU allocation is named only when it is not Cloud Run's default (CPU only while handling requests).
     if (field.setting === 'cpuAllocation' && value !== false) return [];

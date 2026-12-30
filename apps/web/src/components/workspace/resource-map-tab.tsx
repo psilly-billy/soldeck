@@ -2,7 +2,7 @@
 
 import { useId, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, Clock3, Network, RefreshCw, TriangleAlert } from 'lucide-react';
+import { ArrowDownLeft, ArrowRight, ArrowUpRight, Clock3, Lock, Network, RefreshCw, TriangleAlert } from 'lucide-react';
 import { cn } from 'cn';
 import { RelativeTime } from '@/components/relative-time';
 import { DetailErrorState } from '@/components/resource-detail/detail-states';
@@ -29,6 +29,9 @@ function edgePath(from: MapNode, to: MapNode, positions: Map<string, number>) {
   const y2 = positions.get(to.key)! + CENTER_OFFSET;
   if (from.kind === 'database') {
     return `M 662 ${y1} C 530 ${y1}, 530 ${y2}, 656 ${y2}`;
+  }
+  if (RESOURCE_KINDS[from.kind].group === 'workloads' && RESOURCE_KINDS[to.kind].group === 'workloads') {
+    return `M 350 ${y1} C 482 ${y1}, 482 ${y2}, 356 ${y2}`;
   }
   return `M 350 ${y1} C 491 ${y1}, 509 ${y2}, 656 ${y2}`;
 }
@@ -133,12 +136,20 @@ function ResourceDetails({ node, connections, nodes, onSelect, environment, envi
                   <button
                     type="button"
                     className="resource-map-detail-link"
+                    data-private={connection.privateNetwork || undefined}
                     onClick={() => onSelect(other.key)}
                     aria-label={`${outgoing ? 'Outgoing to' : 'Incoming from'} ${other.name}. ${connection.label}. ${connection.evidence}`}
                   >
                     <Icon size={13} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
                     <span className="min-w-0 text-left">
-                      <span className="block break-all font-mono text-xs font-medium">{other.name}</span>
+                      <span className="flex items-center gap-1.5">
+                        <span className="block break-all font-mono text-xs font-medium">{other.name}</span>
+                        {connection.privateNetwork && (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-foreground">
+                            <Lock size={10} aria-hidden="true" /> Private
+                          </span>
+                        )}
+                      </span>
                       <span className="mt-0.5 block text-[11px] leading-tight text-muted-foreground">{connection.label} · {connection.evidence}</span>
                     </span>
                   </button>
@@ -190,6 +201,7 @@ export function ResourceMap({ map, environment, environmentId, ready, lastSynced
     (!filteredEnvironment || node.origin === 'external' || node.environmentId === filteredEnvironment.id));
   const nodes = new Map(visible.map(node => [node.key, node]));
   const connections = map.connections.filter(connection => nodes.has(connection.from) && nodes.has(connection.to));
+  const hasPrivateCalls = connections.some(connection => connection.privateNetwork);
   const selected = (selectedKey ? nodes.get(selectedKey) : undefined) ?? nodes.get(connections[0]?.from) ?? visible[0];
   const selectedConnections = connections.filter(connection => connection.from === selected?.key || connection.to === selected?.key);
   const neighbors = new Set(selectedConnections.flatMap(connection => [connection.from, connection.to]));
@@ -262,6 +274,11 @@ export function ResourceMap({ map, environment, environmentId, ready, lastSynced
             <span className="font-mono tabular-nums">{connections.length} {connections.length === 1 ? 'connection' : 'connections'}</span>
             <span className="resource-map-legend-key"><i aria-hidden="true" /> {ORIGIN_LABELS.managed}</span>
             <span className="resource-map-legend-key"><i className="resource-map-observed-key" aria-hidden="true" /> {ORIGIN_LABELS.external}</span>
+            {hasPrivateCalls && (
+              <span className="resource-map-legend-key" data-testid="resource-map-private-legend">
+                <Lock size={11} className="text-primary" aria-hidden="true" /> Private network call
+              </span>
+            )}
             {lastSyncedAt && <span className="sm:ml-auto">GCP synced <RelativeTime value={lastSyncedAt} /></span>}
           </div>
           <div className="resource-map-body">
@@ -286,6 +303,8 @@ export function ResourceMap({ map, environment, environmentId, ready, lastSynced
                           className="resource-map-line"
                           data-selected={highlighted || undefined}
                           data-observed={connection.evidence === 'GCP discovery' || undefined}
+                          data-private={connection.privateNetwork || undefined}
+                          style={connection.privateNetwork ? { strokeDasharray: '6 2 2 2' } : undefined}
                           d={d}
                           markerEnd={`url(#${id}-arrow)`}
                         />

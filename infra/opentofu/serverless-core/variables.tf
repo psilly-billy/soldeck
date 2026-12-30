@@ -71,8 +71,9 @@ variable "services" {
     domains_only = optional(bool, false)
     # Names of other services of this Environment that may call this one. Each one's runtime
     # service account gets roles/run.invoker on this service only, and the address of this service
-    # in SOLDECK_SERVICE_URL_<NAME>. Requires public ingress: internal ingress refuses calls from
-    # another Cloud Run service. A name with no service in this Environment grants nothing.
+    # in SOLDECK_SERVICE_URL_<NAME>. With internal ingress each caller is also attached to the
+    # environment's private network, which reaches run.app privately ("Calls to Internal services" in main.tf).
+    # A name with no service in this Environment grants nothing.
     invokers = optional(set(string), [])
     # Variables, by name, that get this service's own address: its deterministic run.app URL, known
     # before the service exists (an app such as n8n reads its public address from them).
@@ -134,12 +135,11 @@ variable "services" {
   validation {
     condition = alltrue([
       for service in values(var.services) : (
-        (length(service.invokers) == 0 || service.ingress == "public")
-        && !contains(service.invokers, service.name)
+        !contains(service.invokers, service.name)
         && length(service.invokers) <= 20
       )
     ])
-    error_message = "Services that may call a service need it to use public ingress, must be other services, and are at most 20."
+    error_message = "Services that may call a service must be other services, and are at most 20."
   }
 
   validation {
@@ -370,6 +370,16 @@ variable "databases" {
 }
 
 variable "database_deletion_protection" {
+  type    = bool
+  default = false
+}
+
+# The environment's private network and subnet exist already (the worker reads that from the
+# stored state). They then stay, whatever needs them now: Cloud Run keeps a detached workload's
+# address in the subnet for an hour or two, so deleting the subnet in the change that detaches it
+# always fails. They cost nothing; a teardown deletes them, and waits for Google if it has to.
+# False (the default) changes nothing for an environment without them.
+variable "keep_private_network" {
   type    = bool
   default = false
 }

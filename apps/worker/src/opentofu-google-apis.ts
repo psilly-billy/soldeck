@@ -1,6 +1,8 @@
 // The Google calls the OpenTofu runner makes itself, outside OpenTofu: which APIs a change needs and
 // turning them on, a database's disk size, an external database's details.
-import type { OpenTofuEnvironment, OpenTofuPlan, PlannedResource } from '@soldeck/core';
+import {
+  environmentHasPrivateServiceCalls, PRIVATE_CALLS_DNS_API, type OpenTofuEnvironment, type OpenTofuPlan, type PlannedResource,
+} from '@soldeck/core';
 import { googleRefusalMessage } from '@soldeck/gcp/gcp-denied';
 import { googleFetch, isTransientAnswer, TransientReadError, type TransientReadOptions } from '@soldeck/gcp/transient-read';
 import { readGoogleError, readGoogleJson } from '@soldeck/gcp/google-json';
@@ -113,6 +115,11 @@ export function requiredApisForResources(resources: readonly PlannedResource[]):
         if (resource.spec.push?.length) apis.add('iam.googleapis.com');
         break;
     }
+  }
+  // Calls to an Internal service: the environment's network (Compute Engine) and its private run.app zone (Cloud DNS).
+  if (environmentHasPrivateServiceCalls(resources)) {
+    apis.add('compute.googleapis.com');
+    apis.add(PRIVATE_CALLS_DNS_API);
   }
   return [...apis].sort();
 }

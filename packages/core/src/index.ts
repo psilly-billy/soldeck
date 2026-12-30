@@ -121,6 +121,7 @@ export * from './project-architecture';
 export * from './resource-adoption';
 export * from './service-domains';
 export * from './load-balancer-domains';
+export * from './private-service-calls';
 export * from './jobs';
 export * from './iam';
 export * from './external-identity';

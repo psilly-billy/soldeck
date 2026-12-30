@@ -141,6 +141,7 @@ Short records of why Soldeck is built the way it is.
 | [ADR 0026](adr/0026-budget-alerts-live-in-google-cloud.md) | A budget alert is written straight to the project's billing account and read back; Soldeck changes only monthly budgets for that one project, sends only the fields its form shows, and asks the billing account for the permission |
 | [ADR 0027](adr/0027-mysql-is-a-second-engine-of-the-database-resource.md) | A database can be Cloud SQL for MySQL as well as PostgreSQL: one resource kind, the version field names the engine, the engine is fixed at creation, and PostgreSQL-only settings are refused for MySQL |
 | [ADR 0028](adr/0028-more-sizes-and-a-time-zone-for-schedules.md) | Services and jobs take 4 or 8 CPUs and up to 32 GiB, databases add large and xlarge, all still presets under one shared CPU and memory rule; a job schedule takes an optional time zone, and UTC is stored as nothing |
+| [ADR 0029](adr/0029-callers-reach-an-internal-service-through-the-private-network.md) | An Internal service can have callers: each caller joins the environment's private network, and a private DNS zone for run.app sends its calls over Private Google Access, so the caller's code and its other internet traffic do not change |
 
 ## Project pages
 

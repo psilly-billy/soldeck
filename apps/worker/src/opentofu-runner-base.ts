@@ -304,7 +304,8 @@ export abstract class OpenTofuRunnerBase {
     });
     // Google refuses to delete a private service connection for a while after its database is gone
     // ("Producer services ... are still using this connection"). Removing our side of the peering is
-    // accepted at once; the re-plan below then finds the connection gone and deletes the network.
+    // accepted at once; the re-plan below then finds the connection gone and deletes its address
+    // range (and in a teardown the network: an ordinary change keeps it, keep_private_network).
     const networks = this.connectionRemovals(approved);
     if (networks.length) {
       logs.push(...await removeServiceNetworkingPeerings({
