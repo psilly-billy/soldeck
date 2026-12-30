@@ -5,6 +5,11 @@
  * helpers are in `database-metrics-model.ts`.
  */
 import {
+  databaseEngine,
+  engineOfDatabaseVersion,
+  type DatabaseEngine,
+} from '../../../../../packages/core/src/database-engines';
+import {
   ADMIN_RECOVERY_CODES,
   failedMutationMessage,
   type AdminMutationRecord,
@@ -32,6 +37,25 @@ export const DATABASE_TABS = [
   { id: 'migrations', label: 'Migrations' },
 ] as const;
 export type DatabaseTabId = typeof DATABASE_TABS[number]['id'];
+
+/**
+ * The engine of a database on its detail page: Cloud SQL details win, then the observed or synced
+ * version, then a managed database's stored spec, falling back to PostgreSQL when absent.
+ */
+export function resolvedDatabaseEngine(
+  details: { engine?: DatabaseEngine | null; databaseVersion?: string } | null | undefined,
+  resource?: WorkspaceResource,
+  observed?: { databaseVersion?: string } | null,
+): DatabaseEngine {
+  if (details?.engine === 'mysql' || details?.engine === 'postgres') return details.engine;
+  const version = details?.databaseVersion
+    ?? observed?.databaseVersion
+    ?? (resource?.origin === 'external' ? (resource.external?.metadata?.databaseVersion as string | undefined) : undefined);
+  const fromVersion = engineOfDatabaseVersion(version);
+  if (fromVersion) return fromVersion;
+  if (resource?.managed?.spec) return databaseEngine(resource.managed.spec);
+  return 'postgres';
+}
 
 const DECIMAL_BACKUP_ID = /^[1-9][0-9]*$/;
 

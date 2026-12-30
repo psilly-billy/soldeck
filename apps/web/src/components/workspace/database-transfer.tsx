@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import type { LogicalDatabase } from '@soldeck/core';
+import type { DatabaseEngine } from '../../../../../packages/core/src/database-engines';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
@@ -9,14 +10,15 @@ import type { WorkspaceResource } from './model';
 import { Field, InlineAlert } from './primitives';
 import { type InstanceDetails, type QueueOperation, Section, CopyValue } from './database-panel-parts';
 
-export function Transfer({ details, queue, busy, databases, buckets }: {
-  details: InstanceDetails | null; queue: QueueOperation; busy: boolean; databases: LogicalDatabase[]; buckets: WorkspaceResource[];
+export function Transfer({ details, engine = 'postgres', queue, busy, databases, buckets }: {
+  details: InstanceDetails | null; engine?: DatabaseEngine; queue: QueueOperation; busy: boolean; databases: LogicalDatabase[]; buckets: WorkspaceResource[];
 }) {
   const [direction, setDirection] = useState<'db_import' | 'db_export'>('db_export');
   const [fileType, setFileType] = useState<'SQL' | 'CSV'>('SQL');
   const [gsUri, setGsUri] = useState('');
-  const [databaseName, setDatabaseName] = useState('postgres');
+  const [databaseNameInput, setDatabaseNameInput] = useState<string | null>(null);
   const [tableName, setTableName] = useState('');
+  const databaseName = databaseNameInput ?? (engine === 'mysql' ? '' : 'postgres');
   const importing = direction === 'db_import';
   return <Section title="Import or export">
     <form className="grid gap-3" onSubmit={event => {
@@ -47,7 +49,13 @@ export function Transfer({ details, queue, busy, databases, buckets }: {
         {buckets.map(bucket => <option key={bucket.key} value={`gs://${bucket.name}/`} />)}
       </datalist>
       <Field label="Database name">
-        <Input value={databaseName} onChange={event => setDatabaseName(event.target.value)} list="database-transfer-names" required />
+        <Input
+          value={databaseName}
+          onChange={event => setDatabaseNameInput(event.target.value)}
+          list="database-transfer-names"
+          placeholder={engine === 'mysql' ? 'e.g. app_db' : 'postgres'}
+          required
+        />
       </Field>
       <datalist id="database-transfer-names">
         {databases.map(database => <option key={database.name} value={database.name} />)}

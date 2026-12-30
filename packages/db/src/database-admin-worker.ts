@@ -1051,7 +1051,7 @@ export async function processAdminMutation(
       case 'delete_user': input = { kind: row.kind, name, host }; break;
       case 'create_user':
         if (row.user_type === 'BUILT_IN' && password === undefined) return recover(ADMIN_RECOVERY_CODES.PASSWORD_REENTRY_REQUIRED);
-        input = { kind: row.kind, user: { name, type: row.user_type! }, password };
+        input = { kind: row.kind, user: { name: typeof row.metadata?.iamEmail === 'string' ? row.metadata.iamEmail : name, type: row.user_type!, ...(host ? { host } : {}) }, password };
         break;
       case 'rotate_password':
         if (!(await verifyRotationApprovalBeforeSql())) return;

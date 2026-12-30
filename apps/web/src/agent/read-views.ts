@@ -12,6 +12,7 @@
  */
 import type { Pool } from 'pg';
 import type { AgentKeyRecord } from '../../../../packages/core/src/agent-keys';
+import { databaseEngine, databaseEngineLabel } from '../../../../packages/core/src/database-engines';
 import type { ServiceLogQuery, ServiceObservationTarget } from '../../../../packages/core/src/service-observability';
 
 /** What a read gives: the view, or a sentence for the agent (a refusal, not a failure of Soldeck). */
@@ -75,8 +76,12 @@ function settingsOf(kind: string, spec: Spec, withValues: boolean): Record<strin
         maxRetries: whole(spec.maxRetries), taskTimeoutSeconds: whole(spec.taskTimeoutSeconds), variables: variables(spec.env, withValues),
       };
     case 'database':
+      // The engine, and the version under the field the spec names it by (a stored PostgreSQL view is unchanged but for the engine).
       return {
-        postgresVersion: text(spec.postgresVersion) ?? whole(spec.postgresVersion), tier: text(spec.tierPreset),
+        engine: databaseEngineLabel(databaseEngine(spec)),
+        ...(databaseEngine(spec) === 'mysql' ? { mysqlVersion: text(spec.mysqlVersion) }
+          : { postgresVersion: text(spec.postgresVersion) ?? whole(spec.postgresVersion) }),
+        tier: text(spec.tierPreset),
         storageGb: whole(spec.storageGb), availabilityType: text(spec.availabilityType),
         deletionProtection: flag(spec.deletionProtection), pointInTimeRecovery: flag(spec.pointInTimeRecovery),
       };

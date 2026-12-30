@@ -1,5 +1,8 @@
 // The OpenTofu variables of an environment, built from its planned resources.
-import { storedSecretVariables, type OpenTofuEnvironment, type PlannedResource } from '@soldeck/core';
+import {
+  databasePort, databaseVersion, engineOfDatabaseVersion, iamServiceAccountUserName, storedSecretVariables,
+  type OpenTofuEnvironment, type PlannedResource,
+} from '@soldeck/core';
 import { keptEnvVariables } from './service-env';
 import { keptDatabaseFlagVariables, keptJobEnvVariables, keptLifecycleRuleVariables } from './outside-settings';
 import { type RuntimeSqlBinding, workloadRuntimeServiceAccountEmail } from '@soldeck/gcp/runtime-iam-reconciler';
@@ -55,8 +58,8 @@ export function preserveDatabaseDiskGrowth(
 function externalWorkloadVariables(target: Target, resource: Extract<PlannedResource, { resourceType: 'service' | 'job' }>) {
   const ids = resource.spec.externalDatabaseIds ?? [];
   if (!ids.length) return {};
-  const username = workloadRuntimeServiceAccountEmail(target.organizationId, target.environmentId,
-    resource.resourceType, resource.id, target.projectId).replace(/\.gserviceaccount\.com$/, '');
+  const email = workloadRuntimeServiceAccountEmail(target.organizationId, target.environmentId,
+    resource.resourceType, resource.id, target.projectId);
   const sockets = new Set<string>();
   let privateTcp = false;
   const metadata = Object.fromEntries([...ids].sort().map(id => {
@@ -64,11 +67,15 @@ function externalWorkloadVariables(target: Target, resource: Extract<PlannedReso
     if (!binding) throw new Error(`External database ${id} was not resolved.`);
     if (binding.connectionMode === 'cloudsql_socket') sockets.add(binding.connectionName);
     else privateTcp = true;
+    // A binding that does not name its version is PostgreSQL.
+    const engine = engineOfDatabaseVersion(binding.databaseVersion) ?? 'postgres';
     return [id, {
       connectionName: binding.connectionName, connectionMode: binding.connectionMode,
       ...(binding.connectionMode === 'cloudsql_socket'
         ? { socketPath: '/cloudsql/' + binding.connectionName } : { privateHost: binding.privateIp }),
-      port: 5432, ...(binding.iamAuthEnabled ? { iamUsername: username } : {}),
+      port: databasePort(engine), ...(binding.iamAuthEnabled ? { iamUsername: iamServiceAccountUserName(email, engine) } : {}),
+      // Only MySQL is marked, so the variable a PostgreSQL binding gives its workload is unchanged.
+      ...(engine === 'mysql' ? { engine } : {}),
     }];
   }));
   return { external_database_json: JSON.stringify(metadata), cloud_sql_instances: [...sockets].sort(), external_private_tcp: privateTcp };
@@ -141,7 +148,7 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
         break;
       case 'database':
         databases[id] = {
-          name: spec.name, postgres_version: spec.postgresVersion, tier: spec.tierPreset,
+          name: spec.name, database_version: databaseVersion(spec), tier: spec.tierPreset,
           database_flags: spec.databaseFlags,
           // Flags set outside Soldeck, passed back unchanged (outside-settings.ts). Left out when none.
           ...keptDatabaseFlagVariables(spec),

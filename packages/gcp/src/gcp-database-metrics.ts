@@ -1,4 +1,5 @@
 import type { DatabaseTarget } from '../../core/src/database-admin';
+import type { DatabaseEngine } from '../../core/src/database-engines';
 import {
   DATABASE_METRICS_WINDOW_CONFIG,
   DatabaseMetricsError,
@@ -29,6 +30,17 @@ export const METRIC_DEFINITIONS: readonly MetricDefinition[] = [
   { key: 'connections', suffix: 'database/postgresql/num_backends', unit: 'count', reducer: 'REDUCE_SUM' },
   { key: 'replicationLag', suffix: 'database/replication/replica_lag', unit: 'seconds', reducer: 'REDUCE_MAX' },
 ];
+
+/**
+ * The metrics of one engine. Open connections are an engine metric: PostgreSQL's backends, and on
+ * MySQL Cloud SQL's `database/network/connections` ("only applicable to MySQL and SQL Server").
+ * Everything else is the same for both.
+ */
+export function metricDefinitionsFor(engine: DatabaseEngine | null | undefined): readonly MetricDefinition[] {
+  if (engine !== 'mysql') return METRIC_DEFINITIONS;
+  return METRIC_DEFINITIONS.map(definition => definition.key === 'connections'
+    ? { ...definition, suffix: 'database/network/connections' } : definition);
+}
 
 const MAX_CONCURRENCY = 3;
 const MAX_PAGES_PER_METRIC = 2;
@@ -212,7 +224,7 @@ export class GcpDatabaseMetricsAdapter implements DatabaseMetricsPort {
       ? AbortSignal.any([callerSignal, deadlineSignal])
       : deadlineSignal;
 
-    const series = await runWithConcurrency(METRIC_DEFINITIONS, MAX_CONCURRENCY, async definition => {
+    const series = await runWithConcurrency(metricDefinitionsFor(target.engine), MAX_CONCURRENCY, async definition => {
       if (sharedSignal.aborted) {
         return {
           key: definition.key,

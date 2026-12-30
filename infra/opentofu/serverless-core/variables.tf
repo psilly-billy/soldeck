@@ -206,7 +206,7 @@ variable "jobs" {
 variable "databases" {
   type = map(object({
     name                     = string
-    postgres_version         = string
+    database_version         = string
     tier                     = string
     storage_gb               = number
     bound_workloads          = set(string)
@@ -256,8 +256,18 @@ variable "databases" {
 
   validation {
     condition = alltrue([
+      for db in values(var.databases) : !startswith(db.database_version, "MYSQL_") || (
+        length(db.database_flags) == 0 && db.log_min_duration_ms == null && db.pg_stat_statements == null
+      )
+    ])
+    error_message = "Custom memory flags, slow query logging and statement tracking are PostgreSQL settings. MySQL databases do not have them."
+  }
+
+  # The Cloud SQL version also names the engine: POSTGRES_13 to POSTGRES_18, MYSQL_8_0 or MYSQL_8_4.
+  validation {
+    condition = alltrue([
       for db in values(var.databases) : (
-        can(regex("^POSTGRES_(1[3-8])$", db.postgres_version))
+        can(regex("^(POSTGRES_(1[3-8])|MYSQL_8_[04])$", db.database_version))
         && contains(["micro", "small", "medium"], db.tier)
         && db.storage_gb >= 10 && db.storage_gb <= 65536 && floor(db.storage_gb) == db.storage_gb
         && (db.availability_type == "ZONAL" || (db.availability_type == "REGIONAL" && db.tier != "micro" && db.point_in_time_recovery))
@@ -265,7 +275,7 @@ variable "databases" {
         && (db.preferred_zone == null ? true : can(regex("^${var.region}-[a-z]$", db.preferred_zone)))
       )
     ])
-    error_message = "Use PostgreSQL 13-18, a supported tier, 10-65536 GB storage, and a zone in the environment region. Regional availability requires a dedicated tier and point-in-time recovery. Point-in-time recovery requires automated backups."
+    error_message = "Use PostgreSQL 13-18 or MySQL 8.0 or 8.4, a supported tier, 10-65536 GB storage, and a zone in the environment region. Regional availability requires a dedicated tier and point-in-time recovery. Point-in-time recovery requires automated backups."
   }
 
   validation {
@@ -277,7 +287,9 @@ variable "databases" {
         && (db.disk_autoresize || db.disk_autoresize_limit_gb == 0)
         && (db.disk_autoresize_limit_gb == 0 || (db.disk_autoresize_limit_gb >= db.storage_gb && db.disk_autoresize_limit_gb <= 65536))
         && floor(db.disk_autoresize_limit_gb) == db.disk_autoresize_limit_gb
-        && (db.max_connections == null ? true : (db.max_connections >= 14 && db.max_connections <= 262140 && floor(db.max_connections) == db.max_connections))
+        && (db.max_connections == null ? true : (floor(db.max_connections) == db.max_connections && (startswith(db.database_version, "MYSQL_")
+          ? db.max_connections >= 1 && db.max_connections <= 100000
+        : db.max_connections >= 14 && db.max_connections <= 262140)))
         && (db.log_min_duration_ms == null ? true : (db.log_min_duration_ms >= -1 && db.log_min_duration_ms <= 2147483647 && floor(db.log_min_duration_ms) == db.log_min_duration_ms))
       )
     ])

@@ -16,7 +16,8 @@ test('authorizes every requested ID in the same connected Cloud Target', async (
   const query = vi.fn().mockResolvedValueOnce({ rows: [identity] }).mockResolvedValueOnce({ rows: [] });
   const client = { query } as unknown as PoolClient;
   await expect(resolveExternalDatabaseIdentities(client, 'org', 'env', [id, id])).resolves.toEqual([identity]);
-  expect(query).toHaveBeenCalledWith(expect.stringContaining('ct.disconnected_at IS NULL'), ['org', 'env', [id]]);
+  expect(query).toHaveBeenCalledWith(expect.stringContaining('ct.disconnected_at IS NULL'),
+    ['org', 'env', [id], '^(POSTGRES_(1[3-8])|MYSQL_(5_7|8_0(_[0-9]+)?|8_4))$']);
   await expect(resolveExternalDatabaseIdentities(client, 'org', 'env', [id])).rejects.toThrow('unavailable');
 });
 

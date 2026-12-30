@@ -201,8 +201,19 @@ export interface CloudRunExecutionResource {
 
 export type CloudSqlRecoveryConfiguration = {
   pointInTimeRecoveryEnabled?: boolean;
+  /** MySQL's point-in-time recovery: it recovers from the binary log. */
+  binaryLogEnabled?: boolean;
   transactionLogRetentionDays?: number;
 };
+
+/**
+ * Whether an instance can be recovered to a point in time, as Google reports it per engine: MySQL by
+ * its binary log, PostgreSQL by `pointInTimeRecoveryEnabled`. Undefined when Google did not say.
+ */
+export function cloudSqlPointInTimeRecovery(databaseVersion: string | undefined,
+  configuration: CloudSqlRecoveryConfiguration | undefined): boolean | undefined {
+  return databaseVersion?.startsWith('MYSQL_') ? configuration?.binaryLogEnabled : configuration?.pointInTimeRecoveryEnabled;
+}
 
 export interface CloudSqlInstanceResource {
   instanceType?: string;
@@ -228,6 +239,7 @@ export interface CloudSqlInstanceResource {
       enabled?: boolean;
       startTime?: string;
       pointInTimeRecoveryEnabled?: boolean;
+      binaryLogEnabled?: boolean;
       transactionLogRetentionDays?: number;
       backupRetentionSettings?: { retainedBackups?: number };
     };

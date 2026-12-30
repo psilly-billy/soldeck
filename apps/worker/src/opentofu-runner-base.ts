@@ -8,6 +8,7 @@ import {
   type PlannedResource,
   type ResolvedExternalDatabaseBinding,
   StructuralApplyReconciliationError,
+  bindableExternalDatabaseVersion, databaseEngineLabel, engineOfDatabaseVersion, iamAuthenticationFlag,
   PREVIEW_MAX_AGE_MS,
 } from '@soldeck/core';
 import { type ReadServiceEnv, readLiveServiceEnv } from './service-env';
@@ -221,14 +222,20 @@ export abstract class OpenTofuRunnerBase {
       const details = await inspect(identity, token);
       if (identity.projectId !== environment.projectId || details.region !== identity.region ||
           details.connectionName !== `${identity.projectId}:${identity.region}:${identity.instanceName}` ||
-          !/^POSTGRES_(1[3-8])$/.test(details.databaseVersion)) {
-        throw new Error(`External database ${identity.instanceName} changed identity or PostgreSQL version. Refresh discovery and re-plan.`);
+          !bindableExternalDatabaseVersion(details.databaseVersion)) {
+        throw new Error(`External database ${identity.instanceName} changed identity or database version. Refresh discovery and re-plan.`);
       }
+      const engine = engineOfDatabaseVersion(details.databaseVersion) ?? 'postgres';
+      const flag = iamAuthenticationFlag(engine);
       const binding = { ...identity, connectionName: details.connectionName,
-        iamAuthEnabled: details.settings?.databaseFlags?.some(flag => flag.name === 'cloudsql.iam_authentication' && flag.value === 'on') ?? false };
+        // Only MySQL carries its version, so a PostgreSQL binding (and the saved plan) stays as it was.
+        ...(engine === 'mysql' ? { databaseVersion: details.databaseVersion } : {}),
+        iamAuthEnabled: details.settings?.databaseFlags?.some(candidate => candidate.name === flag && candidate.value === 'on') ?? false };
       if (details.ipAddresses?.some(address => address.type === 'PRIMARY')) {
-        if (Buffer.byteLength(`/cloudsql/${binding.connectionName}/.s.PGSQL.5432`) >= 107) {
-          throw new Error(`External database ${identity.instanceName} exceeds the PostgreSQL Cloud SQL socket path limit.`);
+        // PostgreSQL's socket is a file inside the connection's folder; MySQL's is the connection path itself.
+        const socket = engine === 'mysql' ? `/cloudsql/${binding.connectionName}` : `/cloudsql/${binding.connectionName}/.s.PGSQL.5432`;
+        if (Buffer.byteLength(socket) >= 107) {
+          throw new Error(`External database ${identity.instanceName} exceeds the ${databaseEngineLabel(engine)} Cloud SQL socket path limit.`);
         }
         bindings.push({ ...binding, connectionMode: 'cloudsql_socket' });
       } else {

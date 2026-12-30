@@ -5,6 +5,7 @@ import { BucketError, parseManagedBucketDeleteRequest, RETENTION_LOCKED_DELETE_M
 import { parseDatabaseDeleteRequest } from '../../core/src/database-deletion';
 import { isUuid } from '../../core/src/applications';
 import { databaseTierProblem } from '../../core/src/cloud-sql-tiers';
+import { DATABASE_ENGINE_CHANGE_MESSAGE, databaseEngine, mysqlMajorVersion } from '../../core/src/database-engines';
 import {
   keptSafetySettings, parseBucketSpec, parseDatabaseSpec, parseJobSpec, parseSecretInput, postgresMajorVersion, secretNameProblem,
   secretVariableName, storedSecretVariables, workloadEnvClash, type BucketSpec, type DatabaseSpec, type JobSpec, type ManagedExtraType, type SecretMetadata, type SecretValuePort,
@@ -191,6 +192,10 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
       await assertReachable(environmentId);
       return resources.upsertResource(environmentId, 'database', parsed.name, null, (environment, existing) => {
         const stored = existing?.spec ?? existing?.appliedSpec;
+        // Cloud SQL cannot change an instance's engine: an edit naming the other engine's version is refused.
+        if ([existing?.spec, existing?.appliedSpec].some(previous => previous && databaseEngine(previous) !== databaseEngine(parsed))) {
+          throw new InvalidManagedResource(DATABASE_ENGINE_CHANGE_MESSAGE);
+        }
         // New-database defaults (growth limit, point-in-time recovery, deletion protection) never change a stored database.
         const spec = keptSafetySettings({ ...parsed, diskAutoresizeLimitGb: keptGrowthLimit(parsed, limitGiven, stored) }, input, stored);
         if (spec.preferredZone && !spec.preferredZone.startsWith(environment.region + '-')) {
@@ -224,6 +229,11 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
         const nextMajor = postgresMajorVersion(spec.postgresVersion);
         if (previousMajor !== null && nextMajor !== null && nextMajor < previousMajor) {
           throw new InvalidManagedResource('PostgreSQL major version cannot be downgraded.');
+        }
+        const previousMysql = mysqlMajorVersion(existing?.appliedSpec?.mysqlVersion);
+        const nextMysql = mysqlMajorVersion(spec.mysqlVersion);
+        if (previousMysql !== null && nextMysql !== null && nextMysql < previousMysql) {
+          throw new InvalidManagedResource('MySQL version cannot be downgraded.');
         }
         return spec;
       }, undefined, { confirmOverrides });

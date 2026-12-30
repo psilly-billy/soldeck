@@ -23,7 +23,7 @@
  * and plan again; the saved plan keeps them. Taking over is done in Soldeck: set a variable or flag of the same name, or a rule of the
  * same kind, and from then on Soldeck manages it.
  */
-import type { BucketSpec, DatabaseSpec, JobSpec, PlannedResource, WorkloadEnvVar } from '@soldeck/core';
+import { databaseEngine, iamAuthenticationFlag, type BucketSpec, type DatabaseSpec, type JobSpec, type PlannedResource, type WorkloadEnvVar } from '@soldeck/core';
 import type { TofuPlanView } from '@soldeck/gcp/structural-apply-recovery';
 import { secretEnvNamesFor, topicEnvNamesFor, type LiveEnvVar } from './service-env';
 
@@ -107,7 +107,7 @@ export function soldeckFlagNames(spec: DatabaseSpec | undefined): string[] {
   if (!spec) return [];
   return [
     ...Object.keys(spec.databaseFlags ?? {}),
-    ...(spec.iamAuthEnabled ? ['cloudsql.iam_authentication'] : []),
+    ...(spec.iamAuthEnabled ? [iamAuthenticationFlag(databaseEngine(spec))] : []),
     ...(spec.maxConnections === undefined || spec.maxConnections === null ? [] : ['max_connections']),
     ...(spec.logMinDurationMs === undefined || spec.logMinDurationMs === null ? [] : ['log_min_duration_statement']),
     ...(spec.pgStatStatements === undefined || spec.pgStatStatements === null ? [] : ['pg_stat_statements.track']),

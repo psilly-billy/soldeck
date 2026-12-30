@@ -169,6 +169,8 @@ export const FIELDS: Record<string, Record<string, Field>> = {
     'settings.backup_configuration.enabled': 'backups',
     'settings.backup_configuration.start_time': 'backupStartTime',
     'settings.backup_configuration.point_in_time_recovery_enabled': 'pointInTimeRecovery',
+    // MySQL's point-in-time recovery is its binary log (the module sets one or the other by engine).
+    'settings.backup_configuration.binary_log_enabled': 'pointInTimeRecovery',
     'settings.backup_configuration.transaction_log_retention_days': 'logRetention',
     'settings.backup_configuration.backup_retention_settings.retained_backups': 'backupsKept',
     'settings.ip_configuration.ipv4_enabled': 'publicIp',
@@ -313,6 +315,11 @@ const ORDERED = (path: string) => /(^|\.)containers\.(command|args)$/.test(path)
  * dependent setting is not listed (the module writes 0 or nothing for it), so "Automatic storage
  * increase: on → off" is not followed by a misleading "Storage increase limit: 50 GB → no limit".
  */
+const PITR_PATH = 'settings.backup_configuration.point_in_time_recovery_enabled';
+const BINARY_LOG_PATH = 'settings.backup_configuration.binary_log_enabled';
+/** A Cloud SQL instance of the MySQL engine: point-in-time recovery reads its binary log switch. */
+const mysqlInstance = (value: Value) => String(pick(value, 'database_version') ?? '').startsWith('MYSQL_');
+
 const DEPENDS_ON: readonly { setting: SettingName; path: string; on: string }[] = [
   { setting: 'diskAutoresizeLimit', path: 'settings.disk_autoresize_limit', on: 'settings.disk_autoresize' },
   { setting: 'backupStartTime', path: 'settings.backup_configuration.start_time', on: 'settings.backup_configuration.enabled' },
@@ -326,8 +333,9 @@ const DEPENDS_ON: readonly { setting: SettingName; path: string; on: string }[] 
  */
 function dependentLine(change: PlanResourceChange, rule: (typeof DEPENDS_ON)[number], line: string): string | null {
   const { before, after } = change.change;
-  if (pick(after, rule.on) !== false) return line;
-  if (pick(before, rule.on) === false) return null;
+  const on = rule.on === PITR_PATH && mysqlInstance(after ?? before) ? BINARY_LOG_PATH : rule.on;
+  if (pick(after, on) !== false) return line;
+  if (pick(before, on) === false) return null;
   const label = SETTING_WORDS[rule.setting].label;
   if (hiddenAt(change, rule.path)) return `${SETTING_LINE_INDENT}${label}: changed`;
   return `${SETTING_LINE_INDENT}${label}: ${settingValue(rule.setting, unwrap(pick(before, rule.path)))} → ${NOT_USED}`;
@@ -358,7 +366,7 @@ const CREATE_SUMMARY: Record<string, string[]> = {
   google_cloud_run_v2_job: ['template.template.containers.resources.limits.memory', 'template.template.containers.resources.limits.cpu',
     'template.template.max_retries', 'template.template.timeout'],
   google_sql_database_instance: ['database_version', 'settings.tier', 'settings.disk_size', 'settings.availability_type',
-    'settings.backup_configuration.enabled', 'settings.backup_configuration.point_in_time_recovery_enabled', 'deletion_protection'],
+    'settings.backup_configuration.enabled', PITR_PATH, BINARY_LOG_PATH, 'deletion_protection'],
   google_storage_bucket: ['location', 'storage_class', 'versioning.enabled', 'public_access_prevention'],
   google_cloud_scheduler_job: ['schedule', 'time_zone'],
   google_compute_subnetwork: ['ip_cidr_range'],
@@ -773,6 +781,8 @@ function createLines(change: PlanResourceChange): string[] {
     // leaves out: Google picks its default. Only a value set but not yet known reads "known after the change".
     const parent = path.includes('.') ? path.slice(0, path.lastIndexOf('.')) : null;
     if (parent && maskAt(unknown, parent) === true && pick(after, parent) === undefined) return [];
+    // Point-in-time recovery is the switch of the instance's engine; the other one is not set.
+    if (path === (mysqlInstance(after) ? PITR_PATH : BINARY_LOG_PATH)) return [];
     // Only a private range has a size. A public address (the load balancer's) is one address.
     if (field.setting === 'rangeSize' && pick(after, 'address_type') !== 'INTERNAL') return [];
     const value = field.read(pick(after, path));

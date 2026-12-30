@@ -100,6 +100,9 @@ const availability: Format = value => typeof value === 'string' && AVAILABILITY[
 
 /** "POSTGRES_16" → "16". */
 const postgres: Format = value => typeof value === 'string' && /^POSTGRES_\d+$/.test(value) ? value.slice('POSTGRES_'.length) : plainValue(value);
+/** "MYSQL_8_4" → "8.4". */
+const mysql: Format = value => typeof value === 'string' && /^MYSQL_\d+(?:_\d+)*$/.test(value)
+  ? value.slice('MYSQL_'.length).replaceAll('_', '.') : plainValue(value);
 const cpuIdle: Format = value => value === true ? 'only while handling requests' : value === false ? 'always' : plainValue(value);
 const lastSegment: Format = value => typeof value === 'string' && value ? value.slice(value.lastIndexOf('/') + 1) : plainValue(value);
 const presence: Format = value => value === true ? 'on' : value === false ? 'off' : plainValue(value);
@@ -162,6 +165,7 @@ export const SETTING_WORDS = {
   retries: { label: 'Retry settings', valuesHidden: true },
   // Databases
   postgresVersion: { label: 'PostgreSQL version', format: postgres },
+  mysqlVersion: { label: 'MySQL version', format: mysql },
   databaseTier: { label: 'Database tier' },
   edition: { label: 'Edition' },
   storage: { label: 'Storage', format: gigabytes },
@@ -250,6 +254,15 @@ export const SETTING_WORDS = {
 
 export type SettingName = keyof typeof SETTING_WORDS;
 
+/**
+ * A database's version is one attribute for both engines (`database_version`); its line names the
+ * engine the value belongs to, so a MySQL database reads "MySQL version: 8.0 → 8.4".
+ */
+function engineSetting(setting: SettingName, ...values: unknown[]): SettingName {
+  return setting === 'postgresVersion' && values.some(value => typeof value === 'string' && value.startsWith('MYSQL_'))
+    ? 'mysqlVersion' : setting;
+}
+
 /** How one setting's value reads, in the setting's own units. */
 export function settingValue(setting: SettingName, value: unknown): string {
   const words: SettingWords = SETTING_WORDS[setting];
@@ -266,7 +279,8 @@ export interface SettingLineOptions {
 }
 
 /** "  Max instances: 1 → 2". Empty when the two values read the same. */
-export function settingChangeLine(setting: SettingName, before: unknown, after: unknown, options: SettingLineOptions = {}): string {
+export function settingChangeLine(named: SettingName, before: unknown, after: unknown, options: SettingLineOptions = {}): string {
+  const setting = engineSetting(named, before, after);
   const words: SettingWords = SETTING_WORDS[setting];
   const label = options.label ?? words.label;
   if (options.sensitive || words.valuesHidden) return `${SETTING_LINE_INDENT}${label}: changed`;
@@ -325,7 +339,8 @@ export function otherSettingsLine(count: number, anyNamed: boolean): string {
 
 /** The main settings of something being created, on one line: "  Memory 512 MiB, CPU 1 vCPU, Max instances 2". */
 export function createSummaryLine(settings: readonly (readonly [SettingName, unknown, { unknown?: boolean }?])[]): string {
-  const parts = settings.flatMap(([setting, value, options]) => {
+  const parts = settings.flatMap(([named, value, options]) => {
+    const setting = engineSetting(named, value);
     const words: SettingWords = SETTING_WORDS[setting];
     if (words.valuesHidden) return [];
     if (options?.unknown) return [`${words.label}: ${UNKNOWN_AFTER_CHANGE}`];

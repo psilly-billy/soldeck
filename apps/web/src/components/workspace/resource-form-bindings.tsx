@@ -99,6 +99,7 @@ export interface ExternalDatabaseOption {
   id: string;
   name: string;
   region?: string;
+  version?: string;
   resolved: boolean;
 }
 
@@ -135,7 +136,7 @@ export function ExternalDatabaseBindings({
               <label
                 key={option.id}
                 title={option.resolved
-                  ? `Existing GCP database ${option.name}${option.region ? ` (${option.region})` : ''}`
+                  ? `Existing GCP database ${option.name}${option.version || option.region ? ` (${[option.version, option.region].filter(Boolean).join(', ')})` : ''}`
                   : `Existing GCP database ${option.id} is no longer synced in this project. Clear it before saving.`}
                 className={cn(
                   'relative inline-flex h-7 min-w-0 max-w-full cursor-pointer select-none items-center gap-1.5 rounded-lg border px-2 font-mono text-xs font-medium transition-colors',

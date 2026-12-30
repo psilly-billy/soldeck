@@ -1,4 +1,13 @@
 import {
+  DATABASE_ENGINE_CHANGE_MESSAGE,
+  DATABASE_VERSION_OPTIONS,
+  DEFAULT_DATABASE_VERSIONS,
+  databaseEngine,
+  databaseVersion,
+  mysqlMajorVersion,
+  type DatabaseEngine,
+} from '../../../../../packages/core/src/database-engines';
+import {
   databaseAvailabilityTypes,
   databaseDefaults,
   defaultDiskGrowthLimitGb,
@@ -33,7 +42,6 @@ const NAME_PATTERN = /^[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
 /** Same rule for the `pattern` attribute, which browsers compile with the `v` flag. */
 export const NAME_PATTERN_ATTRIBUTE = '[a-z]([a-z0-9\\-]{0,46}[a-z0-9])?';
 export const CRON_PATTERN_ATTRIBUTE = '\\s*[0-9*,\\/\\-]+(\\s+[0-9*,\\/\\-]+){4}\\s*';
-export const POSTGRES_VERSIONS = ['POSTGRES_18', 'POSTGRES_17', 'POSTGRES_16', 'POSTGRES_15', 'POSTGRES_14', 'POSTGRES_13'] as const;
 
 /** Machine size behind each tier preset, as provisioned on Cloud SQL. */
 export const TIER_DETAIL: Record<typeof databaseTiers[number], string> = {
@@ -70,7 +78,8 @@ export interface FormValues extends JobBucketValues {
   command: string;
   args: string;
   schedule: string;
-  postgresVersion: string;
+  databaseEngine: DatabaseEngine;
+  databaseVersion: string;
   tierPreset: typeof databaseTiers[number];
   storageGb: string;
   availabilityType: typeof databaseAvailabilityTypes[number];
@@ -158,6 +167,8 @@ export function initialValues(resource?: WorkspaceResource, initialSpec?: Record
   const cpuPreset = pick(spec.cpuPreset, cpuPresets, NEW_SERVICE_DEFAULTS.cpuPreset);
   const memoryPreset = pick(spec.memoryPreset, memoryPresets, NEW_SERVICE_DEFAULTS.memoryPreset);
   const primaryStorage = specNumber(spec.storageGb) ?? 10;
+  const engine = databaseEngine(spec);
+  const engineVersions = DATABASE_VERSION_OPTIONS[engine].map(option => option.value);
   return {
     name: resource?.name ?? specText(spec.name) ?? '',
     port: String(specNumber(spec.port) ?? NEW_SERVICE_DEFAULTS.port),
@@ -172,7 +183,8 @@ export function initialValues(resource?: WorkspaceResource, initialSpec?: Record
     command: specList(spec.command).join('\n'),
     args: specList(spec.args).join('\n'),
     schedule: specText(spec.schedule) ?? '',
-    postgresVersion: pick(spec.postgresVersion, POSTGRES_VERSIONS, 'POSTGRES_16'),
+    databaseEngine: engine,
+    databaseVersion: pick(databaseVersion(spec), engineVersions, DEFAULT_DATABASE_VERSIONS[engine]),
     tierPreset: pick(spec.tierPreset, databaseTiers, 'micro'),
     storageGb: String(primaryStorage),
     availabilityType: pick(spec.availabilityType, databaseAvailabilityTypes, databaseDefaults.availabilityType),
@@ -307,15 +319,20 @@ export function buildSpec(kind: ResourceKind, values: FormValues): Record<string
       };
     }
     case 'database': {
+      const isMysql = values.databaseEngine === 'mysql';
       const maxConnectionsText = values.maxConnections.trim();
       const logMinDurationText = values.logMinDurationMs.trim();
       const workMemText = values.flagWorkMem.trim();
       const maintenanceWorkMemText = values.flagMaintenanceWorkMem.trim();
       const databaseFlags: Record<string, string> = {};
-      if (workMemText !== '') databaseFlags.work_mem = workMemText;
-      if (maintenanceWorkMemText !== '') databaseFlags.maintenance_work_mem = maintenanceWorkMemText;
+      if (!isMysql) {
+        if (workMemText !== '') databaseFlags.work_mem = workMemText;
+        if (maintenanceWorkMemText !== '') databaseFlags.maintenance_work_mem = maintenanceWorkMemText;
+      }
       return {
-        name, boundWorkloads, postgresVersion: values.postgresVersion, tierPreset: values.tierPreset,
+        name, boundWorkloads,
+        ...(isMysql ? { mysqlVersion: values.databaseVersion } : { postgresVersion: values.databaseVersion }),
+        tierPreset: values.tierPreset,
         storageGb: wholeNumber(values.storageGb), privateNetworking: true,
         availabilityType: values.availabilityType, preferredZone: values.preferredZone.trim() || undefined,
         backupEnabled: values.backupEnabled,
@@ -327,9 +344,11 @@ export function buildSpec(kind: ResourceKind, values: FormValues): Record<string
           : values.diskAutoresizeLimitGb === '' ? defaultGrowthLimit(values.storageGb) : wholeNumber(values.diskAutoresizeLimitGb),
         iamAuthEnabled: values.iamAuthEnabled,
         maxConnections: maxConnectionsText === '' ? undefined : wholeNumber(maxConnectionsText),
-        logMinDurationMs: logMinDurationText === '' ? undefined : signedWholeNumber(logMinDurationText),
-        pgStatStatements: values.pgStatStatements === '' ? undefined : values.pgStatStatements === 'true',
-        ...(Object.keys(databaseFlags).length > 0 ? { databaseFlags } : {}),
+        ...(!isMysql ? {
+          logMinDurationMs: logMinDurationText === '' ? undefined : signedWholeNumber(logMinDurationText),
+          pgStatStatements: values.pgStatStatements === '' ? undefined : values.pgStatStatements === 'true',
+          ...(Object.keys(databaseFlags).length > 0 ? { databaseFlags } : {}),
+        } : {}),
         ...(values.deletionProtection ? { deletionProtection: true } : { deletionProtection: false }),
         ...(values.readReplicas.length > 0
           ? {
@@ -391,7 +410,9 @@ interface DatabaseValidationContext {
   secretEnvNames?: ReadonlyMap<string, string>;
   region: string;
   minStorageGb?: number;
-  minPostgresMajor?: number;
+  minVersionMajor?: number;
+  /** An existing database's engine, which cannot change after creation. */
+  appliedEngine?: DatabaseEngine;
   /** An applied database: its tier, which it keeps even where this table says Cloud SQL does not offer it. */
   appliedTier?: string;
   knownExternalDatabaseIds?: ReadonlySet<string>;
@@ -460,18 +481,23 @@ export function validate(kind: ResourceKind, values: FormValues, databaseContext
     if (problem) return problem;
   }
   if (kind === 'database') {
-    const workMem = values.flagWorkMem.trim();
-    if (workMem !== '') {
-      const parsed = wholeNumber(workMem);
-      if (!/^[1-9][0-9]*$/.test(workMem) || !Number.isSafeInteger(parsed) || parsed < 64 || parsed > 2147483647) {
-        return 'Set work_mem to a whole number between 64 and 2147483647 KB.';
-      }
+    if (databaseContext?.appliedEngine && databaseContext.appliedEngine !== values.databaseEngine) {
+      return DATABASE_ENGINE_CHANGE_MESSAGE;
     }
-    const maintenanceWorkMem = values.flagMaintenanceWorkMem.trim();
-    if (maintenanceWorkMem !== '') {
-      const parsed = wholeNumber(maintenanceWorkMem);
-      if (!/^[1-9][0-9]*$/.test(maintenanceWorkMem) || !Number.isSafeInteger(parsed) || parsed < 1024 || parsed > 2147483647) {
-        return 'Set maintenance_work_mem to a whole number between 1024 and 2147483647 KB.';
+    if (values.databaseEngine === 'postgres') {
+      const workMem = values.flagWorkMem.trim();
+      if (workMem !== '') {
+        const parsed = wholeNumber(workMem);
+        if (!/^[1-9][0-9]*$/.test(workMem) || !Number.isSafeInteger(parsed) || parsed < 64 || parsed > 2147483647) {
+          return 'Set work_mem to a whole number between 64 and 2147483647 KB.';
+        }
+      }
+      const maintenanceWorkMem = values.flagMaintenanceWorkMem.trim();
+      if (maintenanceWorkMem !== '') {
+        const parsed = wholeNumber(maintenanceWorkMem);
+        if (!/^[1-9][0-9]*$/.test(maintenanceWorkMem) || !Number.isSafeInteger(parsed) || parsed < 1024 || parsed > 2147483647) {
+          return 'Set maintenance_work_mem to a whole number between 1024 and 2147483647 KB.';
+        }
       }
     }
     try {
@@ -485,9 +511,16 @@ export function validate(kind: ResourceKind, values: FormValues, databaseContext
       if (databaseContext?.minStorageGb !== undefined && parsed.storageGb < databaseContext.minStorageGb) {
         return 'Cloud SQL storage cannot be reduced.';
       }
-      const nextMajor = postgresMajorVersion(parsed.postgresVersion);
-      if (databaseContext?.minPostgresMajor !== undefined && nextMajor !== null && nextMajor < databaseContext.minPostgresMajor) {
-        return 'PostgreSQL major version cannot be downgraded.';
+      if (values.databaseEngine === 'mysql') {
+        const nextMajor = mysqlMajorVersion(parsed.mysqlVersion);
+        if (databaseContext?.minVersionMajor !== undefined && nextMajor !== null && nextMajor < databaseContext.minVersionMajor) {
+          return 'MySQL version cannot be downgraded.';
+        }
+      } else {
+        const nextMajor = postgresMajorVersion(parsed.postgresVersion);
+        if (databaseContext?.minVersionMajor !== undefined && nextMajor !== null && nextMajor < databaseContext.minVersionMajor) {
+          return 'PostgreSQL major version cannot be downgraded.';
+        }
       }
     } catch (error) {
       return errorMessage(error, 'Enter valid database settings.');
@@ -504,7 +537,7 @@ export const CREATE_DESCRIPTION: Record<ResourceKind, string> = {
   // Reached only from an AI agent's proposal without an image: New resource → Service opens Deploy.
   service: 'Creates the Cloud Run Service with a placeholder container. Put your code on it afterwards with Deploy on the service page.',
   job: 'A task that runs to completion on Cloud Run, on demand or on a schedule.',
-  database: 'Managed PostgreSQL on Cloud SQL, reachable only over private networking.',
+  database: 'Managed PostgreSQL or MySQL on Cloud SQL, reachable only over private networking.',
   secret: 'A versioned, sensitive value in Secret Manager for your Services and Jobs.',
   bucket: 'Object storage on Cloud Storage with public access blocked.',
 };

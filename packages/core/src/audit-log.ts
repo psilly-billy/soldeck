@@ -240,10 +240,10 @@ function isSensitiveKey(key: string): boolean {
 const PRIVATE_KEY_BLOCK = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY[A-Z0-9 ]{0,40}-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY[A-Z0-9 ]{0,40}-----|$)/g;
 
 /**
- * The password in a PostgreSQL connection string. User and password are bounded so a string
- * without `@` is not scanned again from every `postgres://` in it.
+ * The password in a PostgreSQL or MySQL connection string. User and password are bounded so a
+ * string without `@` is not scanned again from every `postgres://` or `mysql://` in it.
  */
-const POSTGRES_PASSWORD = /(postgres(?:ql)?:\/\/[^:\s/@]{1,128}:)[^@\s]{1,512}(@)/gi;
+const POSTGRES_PASSWORD = /((?:postgres(?:ql)?|mysql):\/\/[^:\s/@]{1,128}:)[^@\s]{1,512}(@)/gi;
 
 /** A setting value: quoted (also inside escaped JSON, `\"...\"`), or one word. */
 const SETTING_VALUE = String.raw`(?:\\"[^"\\]*\\"|"[^"]*"|'[^']*'|[^\s,;&}]+)`;

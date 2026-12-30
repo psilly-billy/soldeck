@@ -8,6 +8,7 @@
 import { DATABASE_MACHINES } from '../cost-estimate';
 import type { PlannedResource, WorkloadEnvVar } from '../managed-resources';
 import { secretVariableName } from '../managed-extras';
+import { databaseEngine, iamAuthenticationFlag } from '../database-engines';
 import {
   createSummaryLine, databaseFlagLine, envChangeLine, labelLine, lifecycleRuleLines, lifecycleRuleWords, otherSettingsLine,
   settingChangeLine, settingValue, SETTING_LINE_INDENT, SETTING_WORDS, type SettingName,
@@ -38,7 +39,8 @@ const FIELDS: Record<Kind, Record<string, SettingName | readonly [SettingName, (
     taskTimeoutSeconds: 'taskTimeout', schedule: 'schedule', externalDatabaseIds: 'externalDatabases',
   },
   database: {
-    postgresVersion: 'postgresVersion', tierPreset: ['databaseTier', tier], storageGb: 'storage', availabilityType: 'availability',
+    // Both are the one `database_version` of the real preview, whose words name the engine by the value.
+    postgresVersion: 'postgresVersion', mysqlVersion: 'postgresVersion', tierPreset: ['databaseTier', tier], storageGb: 'storage', availabilityType: 'availability',
     preferredZone: 'preferredZone', backupEnabled: 'backups', backupStartTime: 'backupStartTime', backupRetentionCount: 'backupsKept',
     backupRetention: 'backupsKept', pointInTimeRecovery: 'pointInTimeRecovery', diskAutoresize: 'diskAutoresize',
     diskAutoresizeLimitGb: 'diskAutoresizeLimit', deletionProtection: 'deletionProtection', readReplicas: ['readReplicas', replicaNames],
@@ -60,7 +62,7 @@ const NOT_SETTINGS = new Set(['name', 'computeDriver', 'privateNetworking']);
 /** The database flags a spec sets, by flag name, as the OpenTofu module writes them. */
 function databaseFlags(spec: Spec): Map<string, string> {
   const flags = new Map(Object.entries((spec.databaseFlags ?? {}) as Record<string, string>));
-  if (spec.iamAuthEnabled === true) flags.set('cloudsql.iam_authentication', 'on');
+  if (spec.iamAuthEnabled === true) flags.set(iamAuthenticationFlag(databaseEngine(spec)), 'on');
   if (typeof spec.maxConnections === 'number') flags.set('max_connections', String(spec.maxConnections));
   if (typeof spec.logMinDurationMs === 'number') flags.set('log_min_duration_statement', String(spec.logMinDurationMs));
   if (typeof spec.pgStatStatements === 'boolean') flags.set('pg_stat_statements.track', spec.pgStatStatements ? 'top' : 'none');
@@ -169,7 +171,7 @@ export function fakeSettingLines(kind: Kind, specBefore: Spec, specAfter: Spec):
 const CREATE_SUMMARY: Record<Kind, string[]> = {
   service: ['memoryPreset', 'cpuPreset', 'cpuAlwaysAllocated', 'minInstances', 'maxInstances', 'port', 'ingress'],
   job: ['memoryPreset', 'cpuPreset', 'maxRetries', 'taskTimeoutSeconds'],
-  database: ['postgresVersion', 'tierPreset', 'storageGb', 'availabilityType', 'backupEnabled', 'pointInTimeRecovery', 'deletionProtection'],
+  database: ['postgresVersion', 'mysqlVersion', 'tierPreset', 'storageGb', 'availabilityType', 'backupEnabled', 'pointInTimeRecovery', 'deletionProtection'],
   bucket: ['storageClass', 'versioning', 'publicAccessPrevention'],
   secret: [],
   topic: [],

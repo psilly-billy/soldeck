@@ -3,6 +3,9 @@ import {
   workloadEnvVarNameProblem, type ComputeDriver, type WorkloadEnvVar,
 } from './managed-resources';
 import { cronScheduleProblem } from './cron-schedule';
+import {
+  type DatabaseEngine, MAX_CONNECTIONS_RANGE, mysqlMajorVersion, POSTGRES_ONLY_DATABASE_SETTINGS, postgresOnlySettingMessage,
+} from './database-engines';
 
 export const databaseTiers = ['micro', 'small', 'medium'] as const;
 export const databaseAvailabilityTypes = ['ZONAL', 'REGIONAL'] as const;
@@ -85,7 +88,9 @@ export interface DatabaseSpec {
   deletionProtection?: boolean;
   readReplicas?: DatabaseReadReplicaSpec[];
   name: string;
-  postgresVersion: string;
+  /** Exactly one of the two versions is set: it names the engine (see database-engines.ts). */
+  postgresVersion?: string;
+  mysqlVersion?: string;
   tierPreset: typeof databaseTiers[number];
   storageGb: number;
   privateNetworking: true;
@@ -376,14 +381,14 @@ function parseDatabaseFlags(input: unknown): Record<string, string> {
 
 export function parseDatabaseSpec(input: unknown): DatabaseSpec {
   const inputFields = fields(input);
-  const allowed = new Set(['name', 'postgresVersion', 'tierPreset', 'storageGb', 'privateNetworking', 'boundWorkloads',
+  const allowed = new Set(['name', 'postgresVersion', 'mysqlVersion', 'tierPreset', 'storageGb', 'privateNetworking', 'boundWorkloads',
     'preferredZone', 'availabilityType', 'backupEnabled', 'backupStartTime', 'backupRetention', 'backupRetentionCount',
     'pointInTimeRecovery', 'diskAutoresize', 'diskAutoresizeLimitGb', 'iamAuthEnabled', 'maxConnections', 'logMinDurationMs', 'pgStatStatements', 'readReplicas', 'databaseFlags', 'deletionProtection']);
   if (Object.keys(inputFields).some(key => !allowed.has(key))) {
     throw new InvalidManagedResource('Database settings contain an unknown field.');
   }
   const {
-    name, postgresVersion, tierPreset, storageGb, privateNetworking = true, boundWorkloads, preferredZone,
+    name, postgresVersion, mysqlVersion, tierPreset, storageGb, privateNetworking = true, boundWorkloads, preferredZone,
     availabilityType = databaseDefaults.availabilityType, backupEnabled = databaseDefaults.backupEnabled,
     backupStartTime = databaseDefaults.backupStartTime, backupRetention,
     backupRetentionCount = backupRetention === undefined ? databaseDefaults.backupRetentionCount : backupRetention,
@@ -393,10 +398,27 @@ export function parseDatabaseSpec(input: unknown): DatabaseSpec {
     maxConnections, logMinDurationMs, pgStatStatements, readReplicas = [], databaseFlags,
     deletionProtection = databaseDefaults.deletionProtection,
   } = inputFields;
-  if (postgresMajorVersion(postgresVersion) === null) {
+  if (postgresVersion !== undefined && mysqlVersion !== undefined) {
+    throw new InvalidManagedResource('Choose either a PostgreSQL version or a MySQL version, not both.');
+  }
+  const engine: DatabaseEngine = mysqlVersion === undefined ? 'postgres' : 'mysql';
+  if (engine === 'mysql' && mysqlMajorVersion(mysqlVersion) === null) {
+    throw new InvalidManagedResource('Choose MySQL version 8.0 or 8.4.');
+  }
+  if (postgresVersion === undefined && mysqlVersion === undefined) {
+    throw new InvalidManagedResource('Choose a database version: PostgreSQL 13 through 18, or MySQL 8.0 or 8.4.');
+  }
+  if (engine === 'postgres' && postgresMajorVersion(postgresVersion) === null) {
     throw new InvalidManagedResource('Choose a PostgreSQL version from 13 through 18.');
   }
-  const pgVersion = postgresVersion as string;
+  // The version field comes right after the name, so a stored PostgreSQL spec keeps its exact shape.
+  const version = engine === 'mysql' ? { mysqlVersion: mysqlVersion as string } : { postgresVersion: postgresVersion as string };
+  if (engine === 'mysql') {
+    for (const field of Object.keys(POSTGRES_ONLY_DATABASE_SETTINGS) as (keyof typeof POSTGRES_ONLY_DATABASE_SETTINGS)[]) {
+      if (inputFields[field] !== undefined) throw new InvalidManagedResource(postgresOnlySettingMessage(field));
+    }
+  }
+  const connections = MAX_CONNECTIONS_RANGE[engine];
   if (typeof storageGb !== 'number' || !Number.isInteger(storageGb) || storageGb < 10 || storageGb > 65536) {
     throw new InvalidManagedResource('Enter a whole storage size from 10 to 65536 GB.');
   }
@@ -455,13 +477,13 @@ export function parseDatabaseSpec(input: unknown): DatabaseSpec {
     ...(databaseFlags === undefined ? {} : { databaseFlags: parseDatabaseFlags(databaseFlags) }),
     deletionProtection: databaseBoolean(deletionProtection, 'Deletion protection'),
     readReplicas: replicas,
-    name: primaryName, postgresVersion: pgVersion, tierPreset: tier, storageGb, privateNetworking, boundWorkloads: bindings(boundWorkloads),
+    name: primaryName, ...version, tierPreset: tier, storageGb, privateNetworking, boundWorkloads: bindings(boundWorkloads),
     availabilityType: availability, ...(preferredZone === undefined ? {} : { preferredZone }),
     backupEnabled: backups, backupStartTime,
     backupRetentionCount: databaseInteger(backupRetentionCount, 1, 365, 'backup count'),
     pointInTimeRecovery: pitr, diskAutoresize: autoresize,
     diskAutoresizeLimitGb: limit, iamAuthEnabled: databaseBoolean(iamAuthEnabled, 'IAM database authentication'),
-    ...(maxConnections === undefined ? {} : { maxConnections: databaseInteger(maxConnections, 14, 262140, 'connection limit') }),
+    ...(maxConnections === undefined ? {} : { maxConnections: databaseInteger(maxConnections, connections.min, connections.max, 'connection limit') }),
     ...(logMinDurationMs === undefined ? {} : { logMinDurationMs: databaseInteger(logMinDurationMs, -1, 2147483647, 'log duration in milliseconds') }),
     ...(pgStatStatements === undefined ? {} : { pgStatStatements: databaseBoolean(pgStatStatements, 'Statement tracking') }),
   };
