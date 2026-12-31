@@ -27,14 +27,16 @@ export function describeResourceChange(change: PlannedChange, names: ReadonlyMap
 
 /**
  * Resources whose `name` is not what their label names: an invoker grant's is the called Service
- * only (its key names the caller too), and the private run.app zone and records already say what
- * they are, so they are named as the preview names them.
+ * only (its key names the caller too), the private run.app zone and records already say what
+ * they are, and a firewall policy's name is a hash, so they are named as the preview names them.
  */
 const NAMED_BY_KEY = new Set([
   'google_cloud_run_v2_service_iam_member.service_invoker',
   'google_dns_managed_zone.run_app',
   'google_dns_record_set.run_app',
   'google_dns_record_set.run_app_wildcard',
+  // Named by a hash; the preview names it by its service.
+  'google_compute_security_policy.firewall',
 ]);
 
 /**

@@ -439,6 +439,8 @@ export function ServiceDetailBody({
         />
       </div>
 
+      {structural.alertsPanel}
+
       {deploymentUrl && (
         <StageServiceRevision
           url={deploymentUrl}
@@ -545,7 +547,14 @@ export function ServiceDetailBody({
         provisioned={provisioned}
         disconnected={disconnected}
       />
-      {origin === 'managed' && <LoadBalancerDomainsPanel resourceId={resourceId} disconnected={disconnected} />}
+      {origin === 'managed' && (
+        <LoadBalancerDomainsPanel
+          resourceId={resourceId}
+          disconnected={disconnected}
+          managedSpec={isAdopted ? null : managedSpec}
+          appliedSpec={isAdopted ? null : appliedSpec}
+        />
+      )}
 
       {deploymentUrl && deploymentSettings && (
         <ServiceGitDeployment

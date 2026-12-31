@@ -7,7 +7,7 @@ import {
 } from '@soldeck/core';
 import { billingOffDetail, billingOffTitle, type ProjectBillingOff } from '@/lib/billing-state';
 import { parseTimestamp } from '@/lib/time';
-import { projectHref, resourceDetailHref, type MapView, type ResourceKindFilter } from '@/lib/workspace-urls';
+import { hasResourceDetailPage, projectHref, resourceDetailHref, type MapView, type ResourceKindFilter } from '@/lib/workspace-urls';
 import { coverageSourceLabel } from './coverage-labels';
 import type { GcpProjectAccess } from '../../../../../packages/core/src/gcp-permissions';
 import { RESOURCE_KINDS, isManageableKind, type LiveItem, type ManageableKind, type WorkspaceResource } from './model';
@@ -294,7 +294,7 @@ export function buildAttentionItems(input: AttentionInput): AttentionItem[] {
   for (const [kind, list] of failing) {
     const label = RESOURCE_KINDS[kind];
     const allExternal = list.every(resource => resource.origin === 'external');
-    if (list.length === 1) {
+    if (list.length === 1 && hasResourceDetailPage(kind)) {
       const only = list[0];
       danger.push({
         id: `failing:${kind}`,
@@ -308,11 +308,13 @@ export function buildAttentionItems(input: AttentionInput): AttentionItem[] {
       danger.push({
         id: `failing:${kind}`,
         tone: 'danger',
-        title: `${list.length} ${label.plural.toLowerCase()} are failing`,
-        detail: names(list.map(resource => resource.name)),
+        title: list.length === 1
+          ? `${label.label} ${list[0].name} is failing`
+          : `${list.length} ${label.plural.toLowerCase()} are failing`,
+        ...(list.length > 1 ? { detail: names(list.map(resource => resource.name)) } : {}),
         ...(allExternal ? { scopeLabel: 'Project' } : {}),
         action: `View ${label.plural.toLowerCase()}`,
-        target: { tab: 'resources', kind },
+        target: { tab: 'resources', kind: kind as ResourceKindFilter },
       });
     }
   }

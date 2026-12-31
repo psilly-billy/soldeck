@@ -18,7 +18,7 @@ import {
 type Spec = Record<string, unknown>;
 type Kind = PlannedResource['resourceType'];
 
-const KIND_LABELS: Record<Kind, string> = { service: 'Service', job: 'Job', database: 'Database', secret: 'Secret', bucket: 'Bucket', topic: 'Topic' };
+const KIND_LABELS: Record<Kind, string> = { service: 'Service', job: 'Job', database: 'Database', secret: 'Secret', bucket: 'Bucket', topic: 'Topic', alert: 'Alert' };
 
 const tier = (preset: unknown) => typeof preset === 'string' && preset in DATABASE_MACHINES
   ? DATABASE_MACHINES[preset as keyof typeof DATABASE_MACHINES].machineType : preset;
@@ -57,10 +57,16 @@ const FIELDS: Record<Kind, Record<string, SettingName | readonly [SettingName, (
   // Who publishes, gets and fetches messages are grants and subscriptions of their own in the preview
   // (managed-resources.ts), never settings of the topic.
   topic: {},
+  // What an alert watches is its policy's conditions, whose values the real preview hides; its addresses
+  // are channels of their own there, and the policy's list of them changes.
+  alert: { target: 'alertWatches', condition: 'alertWatches', threshold: 'alertWatches', emails: 'alertEmails', path: 'uptimePath' },
 };
 
-/** Fields that are not settings (the name is on the plan line; the compute driver has one value). */
-const NOT_SETTINGS = new Set(['name', 'computeDriver', 'privateNetworking']);
+/**
+ * Fields that are not settings (the name is on the plan line; the compute driver has one value). A
+ * Service's firewall is a policy of its own in the preview (managed-resources.ts), never a Service setting.
+ */
+const NOT_SETTINGS = new Set(['name', 'computeDriver', 'privateNetworking', 'firewall']);
 
 /** The database flags a spec sets, by flag name, as the OpenTofu module writes them. */
 function databaseFlags(spec: Spec): Map<string, string> {
@@ -180,6 +186,7 @@ const CREATE_SUMMARY: Record<Kind, string[]> = {
   bucket: ['storageClass', 'versioning', 'publicAccessPrevention'],
   secret: [],
   topic: [],
+  alert: [],
 };
 
 /** The main settings of a resource being created, on one line. */

@@ -20,6 +20,8 @@ import type { CoveredPaths } from './service-env';
 import { planNameMap, planResourceLabel, planResourceName } from './plan-names';
 import { grewByItself, plainSettingFor } from './plan-setting-changes';
 import { oneLine, settingValue } from '../../../packages/core/src/setting-change-words';
+import { firewallFromPolicyRules, firewallWords, serviceFirewall } from '../../../packages/core/src/service-firewall';
+import type { PlannedResource } from '../../../packages/core/src/managed-resources';
 
 type Value = unknown;
 type Segment = string | number;
@@ -74,7 +76,20 @@ const SOLDECK_WRITES: Record<string, string[]> = {
 const OUTPUT_ONLY: Record<string, string[]> = {
   google_sql_database_instance: ['settings.version'],
   google_storage_bucket: ['soft_delete_policy.effective_time'],
+  // Google's own ids and its record of who changed a policy last.
+  google_monitoring_alert_policy: ['name', 'creation_record', 'conditions.name'],
+  google_monitoring_uptime_check_config: ['name', 'uptime_check_id'],
+  google_monitoring_notification_channel: ['name', 'verification_status'],
+  // What Google changes on every edit of a firewall policy.
+  google_compute_security_policy: ['fingerprint', 'label_fingerprint'],
 };
+
+/** A policy's `conditions` are its settings, not Cloud Run's output-only conditions of the same name. */
+const SETTING_NOT_NOISE: Record<string, string> = { google_monitoring_alert_policy: 'conditions' };
+function noiseAttribute(type: string, path: string) {
+  const top = path.split('.')[0]!;
+  return NOISE_ATTRIBUTES.has(top) && SETTING_NOT_NOISE[type] !== top;
+}
 
 type Format = (value: Value) => string;
 interface Setting {
@@ -265,6 +280,45 @@ const SETTINGS: Record<string, Record<string, Setting>> = {
     rrdatas: { label: 'the record\'s addresses', plural: true },
     ttl: { label: 'the time to live' },
   },
+  // Firewall rules of a service's domains (firewall.tf): rules edited or a policy detached in the Cloud Console are set back.
+  google_compute_security_policy: {
+    rule: { label: 'the firewall rules', plural: true },
+    description: { label: 'the description' },
+    labels: { label: 'label', map: true },
+    adaptive_protection_config: { label: 'the adaptive protection settings', plural: true },
+    advanced_options_config: { label: 'the advanced firewall options', plural: true },
+  },
+  google_compute_backend_service: {
+    security_policy: { label: 'the firewall rules it uses', plural: true },
+  },
+  // Alerts (monitoring.tf): a policy turned off or edited in the Cloud Console is set back.
+  google_monitoring_alert_policy: {
+    user_labels: { label: 'label', map: true },
+    enabled: { label: 'turning the alert on or off', format: onOff },
+    display_name: { label: 'the alert\'s name' },
+    conditions: { label: 'what the alert watches', plural: false, hideValues: true },
+    notification_channels: { label: 'where the alert sends', plural: false, hideValues: true },
+    documentation: { label: 'the alert\'s text', plural: false, hideValues: true },
+    alert_strategy: { label: 'the alert\'s closing and repeat settings', plural: true },
+    severity: { label: 'the severity' },
+    combiner: { label: 'how its conditions combine' },
+  },
+  google_monitoring_uptime_check_config: {
+    user_labels: { label: 'label', map: true },
+    display_name: { label: 'the uptime check\'s name' },
+    period: { label: 'how often it checks' },
+    timeout: { label: 'how long it waits for an answer' },
+    selected_regions: { label: 'where it checks from', plural: false, hideValues: true },
+    http_check: { label: 'the request settings', plural: true },
+    content_matchers: { label: 'the content checks', plural: true },
+  },
+  google_monitoring_notification_channel: {
+    user_labels: { label: 'label', map: true },
+    enabled: { label: 'turning the email address on or off', format: onOff },
+    display_name: { label: 'the name' },
+    labels: { label: 'the email address', plural: false, hideValues: true },
+    description: { label: 'the description' },
+  },
 };
 
 /** A value as a sentence shows it, on one line (a line break set outside Soldeck never starts a line of its own). */
@@ -393,7 +447,7 @@ function sensitive(mask: Value, path: readonly Segment[]) {
 }
 
 function noise(type: string, path: string) {
-  if (NOISE_ATTRIBUTES.has(path.split('.')[0]!)) return true;
+  if (noiseAttribute(type, path)) return true;
   return [...SOLDECK_WRITES[type] ?? [], ...OUTPUT_ONLY[type] ?? []].some(parent => within(path, parent));
 }
 
@@ -545,6 +599,32 @@ export function describeOutsideChanges(
 }
 
 /**
+ * The plan with the firewall rules Soldeck itself wrote taken out of `resource_drift`. When an apply
+ * that changed a firewall policy fails, OpenTofu's records keep the rules that apply tried while
+ * Google still has the ones before it; the refresh then reads that difference as drift. Rules in
+ * Google that are the firewall of the service's last applied spec, or of an apply that did not finish
+ * (`owned`), were set by Soldeck, not outside it: they are neither named as an outside change nor left
+ * out of the preview's own "Firewall rules: A → B" line. Every other attribute of the policy is
+ * compared as before.
+ */
+export function withoutOwnFirewallDrift<T extends TofuPlanView>(view: T, owned: readonly PlannedResource[]): T {
+  const drift = (view as PlanViewWithDrift).resource_drift;
+  if (!drift?.length) return view;
+  let changed = false;
+  const next = drift.map(change => {
+    const { before, after } = change.change;
+    if (change.type !== 'google_compute_security_policy' || !isObject(before) || !isObject(after)) return change;
+    const live = firewallFromPolicyRules(after.rule);
+    const own = owned.some(resource => resource.id === change.index && resource.resourceType === 'service'
+      && live !== null && serviceFirewall(resource.spec) !== null && firewallWords(serviceFirewall(resource.spec)!) === firewallWords(live));
+    if (!own) return change;
+    changed = true;
+    return { ...change, change: { ...change.change, after: { ...after, rule: before.rule } } };
+  });
+  return changed ? { ...view, resource_drift: next } : view;
+}
+
+/**
  * Resources whose live settings differ between the preview (`saved`, made earlier from the same
  * configuration) and a plan made now: someone changed them in Google Cloud after the preview was
  * made, so applying the saved preview would undo or remove what they did without naming it. Output-
@@ -567,7 +647,7 @@ export function changedSincePreview(saved: TofuPlanView, now: TofuPlanView, unre
   const names = planNameMap([], saved);
   const changed: string[] = [];
   const ignored = (type: string, path: string) => unread
-    ? NOISE_ATTRIBUTES.has(path.split('.')[0]!) || (OUTPUT_ONLY[type] ?? []).some(parent => within(path, parent))
+    ? noiseAttribute(type, path) || (OUTPUT_ONLY[type] ?? []).some(parent => within(path, parent))
     : noise(type, path);
   for (const address of new Set([...before.keys(), ...after.keys()])) {
     const previous = before.get(address);
@@ -614,7 +694,9 @@ export interface UnfinishedChangeContext {
 }
 
 const RESOURCE_ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
-const KIND_LABELS: Record<string, string> = { service: 'Service', job: 'Job', database: 'Database', secret: 'Secret', bucket: 'Bucket', topic: 'Topic' };
+const KIND_LABELS: Record<string, string> = {
+  service: 'Service', job: 'Job', database: 'Database', secret: 'Secret', bucket: 'Bucket', topic: 'Topic', alert: 'Alert',
+};
 
 function listed(items: readonly string[]) {
   return items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;

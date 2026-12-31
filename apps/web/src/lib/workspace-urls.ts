@@ -45,7 +45,7 @@ export const DEFAULT_WORKSPACE_TAB: WorkspaceTabId = 'overview';
  * kept for the old Workloads and Data & Secrets tabs. `schedule` is Cloud Scheduler jobs made
  * outside Soldeck that start something in the environment.
  */
-export const RESOURCE_KIND_FILTERS = ['all', 'service', 'job', 'database', 'bucket', 'secret', 'topic', 'schedule', 'workloads', 'data'] as const;
+export const RESOURCE_KIND_FILTERS = ['all', 'service', 'job', 'database', 'bucket', 'secret', 'topic', 'alert', 'schedule', 'workloads', 'data'] as const;
 export type ResourceKindFilter = (typeof RESOURCE_KIND_FILTERS)[number];
 
 /** View of the Map tab (`?tab=map&view=…`). `unassigned` lists project resources not in any environment; `changes` is the drift review ("Outside changes"). */

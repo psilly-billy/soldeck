@@ -357,8 +357,8 @@ export function assertStructuralMutationAllowed(
 export function gcpConsoleUrl(
   projectId: string,
   region: string,
-  /** A topic is one of Soldeck's own kinds only: discovery never lists one. */
-  type: ExternalResourceType | 'topic',
+  /** A topic and an alert are Soldeck's own kinds only: discovery never lists one. */
+  type: ExternalResourceType | 'topic' | 'alert',
   name: string,
 ): string {
   const project = encodeURIComponent(projectId);
@@ -380,6 +380,9 @@ export function gcpConsoleUrl(
       return `https://console.cloud.google.com/cloudscheduler/jobs/details/${loc}/${resource}?project=${project}`;
     case 'topic':
       return `https://console.cloud.google.com/cloudpubsub/topic/detail/${resource}?project=${project}`;
+    case 'alert':
+      // A policy's page is addressed by an id Google gives it; the list of the project's policies is not.
+      return `https://console.cloud.google.com/monitoring/alerting/policies?project=${project}`;
   }
 }
 

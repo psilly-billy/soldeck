@@ -5,6 +5,61 @@ import { fakeCreateLines, fakeKindLabel, fakeSettingLines } from './plan-setting
 import { StructuralRecoveryConflictError, serviceInvokers, serviceOwnUrlEnv } from '../managed-resources';
 import { TOPIC_PLAN_LABELS, topicEnvFor, topicPublishers, topicPullers, topicPushTargets, topicVariableWords } from '../topics';
 import { environmentHasPrivateServiceCalls, PRIVATE_CALLS_PLAN_LABELS } from '../private-service-calls';
+import { ALERT_PLAN_LABELS, uptimeCheckTarget } from '../alerts';
+import { FIREWALL_PLAN_LABEL, firewallWords, serviceFirewall } from '../service-firewall';
+import { createSummaryLine, settingChangeLine } from '../setting-change-words';
+
+/**
+ * The resources the real module makes something for: an alert only while its target is a resource of
+ * the environment of that kind (monitoring.tf), and an uptime alert only for a service it can check.
+ */
+function madeByModule(list: Iterable<PlannedResource>): PlannedResource[] {
+  const all = [...list];
+  return all.filter(resource => {
+    if (resource.resourceType !== 'alert') return true;
+    const target = all.find(other => other.resourceType === resource.spec.target.type && other.spec.name === resource.spec.target.name);
+    return !!target && (resource.spec.condition !== 'uptime' || uptimeCheckTarget(target.spec) !== null);
+  });
+}
+
+/** An environment's alert email addresses and uptime checks, named as the real preview names them. */
+function alertItems(list: readonly PlannedResource[]): Set<string> {
+  const items = new Set<string>();
+  for (const resource of list) {
+    if (resource.resourceType !== 'alert') continue;
+    for (const email of resource.spec.emails) items.add(`${ALERT_PLAN_LABELS.channel} ${email}`);
+    if (resource.spec.condition === 'uptime') items.add(`${ALERT_PLAN_LABELS.uptimeCheck} ${resource.spec.name}`);
+  }
+  return items;
+}
+
+/** The firewall of each service with domains, in the words of the real preview, by service name (firewall.tf). */
+function firewallsOf(list: Iterable<PlannedResource>): Map<string, string> {
+  return new Map([...list].flatMap(resource => {
+    if (resource.resourceType !== 'service' || !resource.spec.domains?.length) return [];
+    const firewall = serviceFirewall(resource.spec);
+    return firewall ? [[resource.spec.name, firewallWords(firewall)] as const] : [];
+  }));
+}
+
+/** The lines of each firewall policy made, changed or deleted, as the real preview has them. */
+function firewallLines(before: Map<string, string>, after: Map<string, string>, diff: { toAdd: number; toChange: number; toDestroy: number }): string[] {
+  const lines: string[] = [];
+  for (const [service, words] of after) {
+    const was = before.get(service);
+    if (was === undefined) {
+      diff.toAdd++;
+      lines.push(`+ Create ${FIREWALL_PLAN_LABEL} ${service}`, createSummaryLine([['firewallRules', words]]));
+    } else if (was !== words) {
+      diff.toChange++;
+      lines.push(`~ Update ${FIREWALL_PLAN_LABEL} ${service}`, settingChangeLine('firewallRules', was, words));
+    }
+  }
+  for (const service of before.keys()) {
+    if (!after.has(service)) { diff.toDestroy++; lines.push(`- Delete ${FIREWALL_PLAN_LABEL} ${service}`); }
+  }
+  return lines;
+}
 
 export class FakeOpenTofuExecutionAdapter implements OpenTofuExecutionPort {
   readonly plans: string[] = [];
@@ -71,10 +126,12 @@ export class FakeOpenTofuExecutionAdapter implements OpenTofuExecutionPort {
 
   async planEnvironment(environment: OpenTofuEnvironment, resources: readonly PlannedResource[]): Promise<OpenTofuPlan> {
     this.plans.push(environment.changeId);
-    const previous = this.deployed.get(this.key(environment));
+    const deployedBefore = this.deployed.get(this.key(environment));
+    const previous = deployedBefore && new Map(madeByModule(deployedBefore.values()).map(resource => [resource.id, resource]));
+    const made = madeByModule(resources);
     const diffSummary = { toAdd: 0, toChange: 0, toDestroy: 0 };
     // The same words as the real preview (plan-setting-lines.ts): a line per resource, the settings that change under it.
-    const lines = resources.flatMap(({ id, spec, resourceType }) => {
+    const lines = made.flatMap(({ id, spec, resourceType }) => {
       const deployed = previous?.get(id)?.spec;
       const label = fakeKindLabel(resourceType);
       if (!deployed) {
@@ -90,7 +147,7 @@ export class FakeOpenTofuExecutionAdapter implements OpenTofuExecutionPort {
       diffSummary.toChange++;
       return [`~ Update ${label} ${spec.name}`, ...settingLines];
     });
-    const desired = new Set(resources.map(resource => resource.id));
+    const desired = new Set(made.map(resource => resource.id));
     for (const resource of previous?.values() ?? []) {
       if (!desired.has(resource.id)) {
         diffSummary.toDestroy++;
@@ -146,6 +203,11 @@ export class FakeOpenTofuExecutionAdapter implements OpenTofuExecutionPort {
     const topicItemsAfter = topicItems(resources);
     for (const item of topicItemsAfter) if (!topicItemsBefore.has(item)) { diffSummary.toAdd++; lines.push(`+ Create ${item}`); }
     for (const item of topicItemsBefore) if (!topicItemsAfter.has(item)) { diffSummary.toDestroy++; lines.push(`- Delete ${item}`); }
+    const alertItemsBefore = alertItems([...previous?.values() ?? []]);
+    const alertItemsAfter = alertItems(made);
+    for (const item of alertItemsAfter) if (!alertItemsBefore.has(item)) { diffSummary.toAdd++; lines.push(`+ Create ${item}`); }
+    for (const item of alertItemsBefore) if (!alertItemsAfter.has(item)) { diffSummary.toDestroy++; lines.push(`- Delete ${item}`); }
+    lines.push(...firewallLines(firewallsOf(previous?.values() ?? []), firewallsOf(resources), diffSummary));
     this.saved.set(environment.changeId, structuredClone({ environment, resources }));
     lines.push(`Plan: ${diffSummary.toAdd} to add, ${diffSummary.toChange} to change, ${diffSummary.toDestroy} to destroy.`);
     // As the real preview (service-env.ts): a new Service's variables set to its own address.

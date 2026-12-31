@@ -15,9 +15,9 @@ import { DeletedDatabaseBackups } from './deleted-database-backups';
 import { InventoryCoverageNotice } from './inventory-coverage-notice';
 import { BlueprintSetupStatusList } from './blueprint-setup-status';
 
-const ALL_KINDS: readonly ResourceKind[] = ['service', 'job', 'database', 'bucket', 'secret', 'topic', 'schedule'];
+const ALL_KINDS: readonly ResourceKind[] = ['service', 'job', 'database', 'bucket', 'secret', 'topic', 'alert', 'schedule'];
 const WORKLOAD_KINDS: readonly ResourceKind[] = ['service', 'job'];
-const DATA_KINDS: readonly ResourceKind[] = ['database', 'bucket', 'secret', 'topic'];
+const DATA_KINDS: readonly ResourceKind[] = ['database', 'bucket', 'secret', 'topic', 'alert'];
 
 const TOOLBAR_THRESHOLD = 5;
 
@@ -31,18 +31,19 @@ const KIND_CHIPS: readonly { value: KindChipValue; label: string }[] = [
   { value: 'bucket', label: RESOURCE_KINDS.bucket.plural },
   { value: 'secret', label: RESOURCE_KINDS.secret.plural },
   { value: 'topic', label: RESOURCE_KINDS.topic.plural },
+  { value: 'alert', label: RESOURCE_KINDS.alert.plural },
   // Shown only when the environment has one (see `visibleChips`): Soldeck does not create schedules as resources.
   { value: 'schedule', label: RESOURCE_KINDS.schedule.plural },
 ];
 
-export function kindsForFilter(filter: ResourceKindFilter): readonly ResourceKind[] {
+export function kindsForFilter(filter: ResourceKindFilter | ResourceKind): readonly ResourceKind[] {
   if (filter === 'all') return ALL_KINDS;
   if (filter === 'workloads') return WORKLOAD_KINDS;
   if (filter === 'data') return DATA_KINDS;
   return [filter];
 }
 
-export function isKindChipSelected(chip: KindChipValue, filter: ResourceKindFilter): boolean {
+export function isKindChipSelected(chip: KindChipValue, filter: ResourceKindFilter | ResourceKind): boolean {
   if (chip === 'all') return filter === 'all';
   if (filter === 'workloads') return WORKLOAD_KINDS.includes(chip);
   if (filter === 'data') return DATA_KINDS.includes(chip);
@@ -159,6 +160,7 @@ export function ResourcesTab() {
       bucket: 0,
       secret: 0,
       topic: 0,
+      alert: 0,
       schedule: 0,
     };
     for (const resource of resources) {
@@ -219,7 +221,7 @@ export function ResourcesTab() {
                 key={chip.value}
                 type="button"
                 aria-pressed={selected}
-                onClick={() => setResourceKind?.(chip.value)}
+                onClick={() => setResourceKind?.(chip.value as ResourceKindFilter)}
                 className={cn(
                   'inline-flex h-8 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring',
                   selected

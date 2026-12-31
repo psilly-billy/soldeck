@@ -30,7 +30,7 @@ export function withoutTornDownResources(
   return teardowns.some(isTeardownFinishing) ? resources.filter(resource => resource.origin !== 'managed') : resources;
 }
 /** Managed Resources in the order the workspace lists them. */
-export const MANAGED_ORDER = ['service', 'job', 'database', 'secret', 'bucket', 'topic'] as const;
+export const MANAGED_ORDER = ['service', 'job', 'database', 'secret', 'bucket', 'topic', 'alert'] as const;
 const TERMINAL_DISCOVERY_STATUS = new Set<DiscoveryPhaseStatus>(['succeeded', 'partial', 'failed', 'skipped']);
 
 export function isTerminalDiscoveryStatus(status: DiscoveryPhaseStatus): boolean {

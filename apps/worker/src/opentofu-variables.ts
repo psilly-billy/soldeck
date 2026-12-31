@@ -1,7 +1,7 @@
 // The OpenTofu variables of an environment, built from its planned resources.
 import {
-  databasePort, databaseVersion, engineOfDatabaseVersion, iamServiceAccountUserName, storedSecretVariables,
-  type OpenTofuEnvironment, type PlannedResource,
+  alertThreshold, databasePort, databaseVersion, engineOfDatabaseVersion, iamServiceAccountUserName, storedSecretVariables,
+  type OpenTofuEnvironment, type PlannedResource, type ServiceFirewall,
 } from '@soldeck/core';
 import { keptEnvVariables } from './service-env';
 import { keptDatabaseFlagVariables, keptJobEnvVariables, keptLifecycleRuleVariables } from './outside-settings';
@@ -53,6 +53,17 @@ export function preserveDatabaseDiskGrowth(
       },
     };
   });
+}
+
+/** A service's firewall as the module's `firewall` takes it: rules in order, each with its addresses or countries. */
+function firewallVariable(firewall: ServiceFirewall) {
+  return {
+    rules: firewall.rules.map(rule => (rule.match === 'ip'
+      ? { action: rule.action, match: 'ip', ranges: [...rule.ranges] }
+      : { action: rule.action, match: 'country', countries: [...rule.countries] })),
+    otherwise: firewall.otherwise,
+    ...(firewall.rateLimit === undefined ? {} : { rate_limit: firewall.rateLimit }),
+  };
 }
 
 function externalWorkloadVariables(target: Target, resource: Extract<PlannedResource, { resourceType: 'service' | 'job' }>) {
@@ -128,6 +139,7 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
   const secrets: Record<string, unknown> = Object.create(null);
   const buckets: Record<string, unknown> = Object.create(null);
   const topics: Record<string, unknown> = Object.create(null);
+  const alerts: Record<string, unknown> = Object.create(null);
   for (const { id, resourceType, spec } of resources) {
     switch (resourceType) {
       case 'service':
@@ -154,6 +166,8 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
           ...(spec.domains?.length && spec.dnsZone ? { dns_zone: spec.dnsZone } : {}),
           // Only the load balancer reaches it. Left out when off, so every other Service plans exactly as before.
           ...(spec.domains?.length && spec.domainsOnly === true ? { domains_only: true } : {}),
+          // Its Cloud Armor policy (firewall.tf). Left out when none, so a Service without one plans exactly as before.
+          ...(spec.domains?.length && spec.firewall ? { firewall: firewallVariable(spec.firewall) } : {}),
         };
         break;
       case 'job':
@@ -236,6 +250,19 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
           ...(spec.pullers?.length ? { pullers: [...spec.pullers] } : {}),
         };
         break;
+      case 'alert': {
+        // The target by name, as Soldeck stores it; the module makes nothing for a name that is not a
+        // resource of this environment of that kind (monitoring.tf). The threshold the alert uses is
+        // sent, the condition's default included, so the module holds no defaults of its own.
+        const threshold = alertThreshold(spec);
+        alerts[id] = {
+          name: spec.name, target_type: spec.target.type, target_name: spec.target.name, condition: spec.condition,
+          ...(threshold === null ? {} : { threshold }),
+          ...(spec.path ? { path: spec.path } : {}),
+          emails: [...spec.emails],
+        };
+        break;
+      }
     }
   }
 
@@ -252,5 +279,10 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
     services, jobs, databases, secrets, buckets,
     // Left out when there are none, so an environment without topics plans exactly as before.
     ...(Object.keys(topics).length ? { topics } : {}),
+    // Likewise for alerts. The names of the environment and its application are only for their text.
+    ...(Object.keys(alerts).length ? {
+      alerts,
+      ...(target.environmentLabel ? { environment_label: { ...target.environmentLabel } } : {}),
+    } : {}),
   };
 }

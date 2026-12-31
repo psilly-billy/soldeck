@@ -96,8 +96,8 @@ export class GcpCloudAuditAdapter implements CloudAuditPort {
     }
 
     for (const tracked of context.managedResources) {
-      // The scan lists no topics, so a topic is never reported as missing from it.
-      if (tracked.resourceType === 'topic') continue;
+      // The scan lists no topics or alerts, so neither is ever reported as missing from it.
+      if (tracked.resourceType === 'topic' || tracked.resourceType === 'alert') continue;
       const key = `${tracked.resourceType}:${tracked.name}`;
       if (!seenManagedKeys.has(key) && tracked.status !== 'destroyed') {
         items.push({

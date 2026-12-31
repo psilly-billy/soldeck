@@ -101,6 +101,8 @@ export * from './managed-extras';
 export * from './schedule-time-zones';
 export * from './database-engines';
 export * from './topics';
+export * from './alerts';
+export * from './service-firewall';
 export * from './cost-estimate';
 export * from './cost-confirmation';
 export * from './cloud-sql-tiers';

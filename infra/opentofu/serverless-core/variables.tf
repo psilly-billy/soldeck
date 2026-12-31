@@ -69,6 +69,22 @@ variable "services" {
     # load balancer, so the run.app address refuses requests from the internet. Needs a domain, and
     # no invokers: a caller is given the run.app address, which would refuse it.
     domains_only = optional(bool, false)
+    # Firewall rules of the service's domains: one Cloud Armor policy on its load balancer backend
+    # (firewall.tf). Rules are tried in order, the first that matches decides, and `otherwise` decides
+    # the rest. Each rule matches addresses or ranges (`match` "ip", `ranges`) or countries (`match`
+    # "country", `countries` as ISO 3166-1 alpha-2 codes). `rate_limit`: requests a minute one client
+    # address may make that the rules let through; the rest get 429 until the minute ends. Null: no
+    # firewall. Needs a domain.
+    firewall = optional(object({
+      rules = optional(list(object({
+        action    = string
+        match     = string
+        ranges    = optional(list(string), [])
+        countries = optional(list(string), [])
+      })), [])
+      otherwise  = string
+      rate_limit = optional(number)
+    }))
     # Names of other services of this Environment that may call this one. Each one's runtime
     # service account gets roles/run.invoker on this service only, and the address of this service
     # in SOLDECK_SERVICE_URL_<NAME>. With internal ingress each caller is also attached to the
@@ -125,6 +141,30 @@ variable "services" {
   validation {
     condition     = alltrue([for service in values(var.services) : !service.domains_only || length(service.invokers) == 0])
     error_message = "A service that answers only on its domains cannot have invokers: they call its run.app address, which would refuse them."
+  }
+
+  # The limits of packages/core/src/service-firewall.ts: Cloud Armor takes at most 10 ranges in one
+  # rule and 5 parts in one expression.
+  validation {
+    condition = alltrue([
+      for service in values(var.services) : service.firewall == null ? true : (
+        length(service.domains) > 0
+        && length(service.firewall.rules) <= 10
+        && contains(["allow", "block"], service.firewall.otherwise)
+        && (service.firewall.otherwise == "allow" || anytrue([for rule in service.firewall.rules : rule.action == "allow"]))
+        && (service.firewall.rate_limit == null || try(floor(service.firewall.rate_limit) == service.firewall.rate_limit && service.firewall.rate_limit >= 10 && service.firewall.rate_limit <= 10000, false))
+        && alltrue([
+          for rule in service.firewall.rules : contains(["allow", "block"], rule.action) && (
+            rule.match == "ip"
+            ? length(rule.ranges) >= 1 && length(rule.ranges) <= 10 && length(rule.countries) == 0
+            && alltrue([for range in rule.ranges : can(cidrhost(strcontains(range, "/") ? range : (strcontains(range, ":") ? "${range}/128" : "${range}/32"), 0))])
+            : rule.match == "country" && length(rule.countries) >= 1 && length(rule.countries) <= 5 && length(rule.ranges) == 0
+            && alltrue([for code in rule.countries : can(regex("^[A-Z]{2}$", code))])
+          )
+        ])
+      )
+    ])
+    error_message = "Firewall rules need a domain and at most 10 rules; each rule allows or blocks 1 to 10 addresses or ranges, or 1 to 5 two-letter country codes; something must be allowed; and the rate limit is a whole number from 10 to 10000 requests a minute."
   }
 
   validation {
@@ -516,4 +556,88 @@ variable "topics" {
     ])
     error_message = "A push path starts with /, has at most 200 characters, and has no ? or # or spaces."
   }
+}
+
+# Alerts (monitoring.tf), by Soldeck resource id. The target is named as in Soldeck: a name that is
+# not a resource of this environment of that kind makes nothing. `threshold` is the one the alert
+# uses (Soldeck fills in the condition's default), only for conditions that take one.
+variable "alerts" {
+  type = map(object({
+    name        = string
+    target_type = string
+    target_name = string
+    condition   = string
+    threshold   = optional(number)
+    path        = optional(string, "/")
+    emails      = set(string)
+  }))
+  default = {}
+
+  validation {
+    condition = length(var.alerts) <= 20 && alltrue([
+      for alert in values(var.alerts) : can(regex("^[a-z]([a-z0-9-]{0,46}[a-z0-9])?$", alert.name)) && can(regex("^[a-z]([a-z0-9-]{0,46}[a-z0-9])?$", alert.target_name))
+    ])
+    error_message = "An environment has at most 20 alerts, each and its target named with up to 48 lowercase letters, numbers or hyphens, starting with a letter and ending with a letter or number."
+  }
+
+  validation {
+    condition     = length([for alert in values(var.alerts) : alert.name]) == length(toset([for alert in values(var.alerts) : alert.name]))
+    error_message = "Alert names must be unique within the environment."
+  }
+
+  validation {
+    condition = alltrue([
+      for alert in values(var.alerts) : lookup({
+        uptime     = "service"
+        error_rate = "service"
+        latency    = "service"
+        failed_run = "job"
+        cpu        = "database"
+        memory     = "database"
+        disk       = "database"
+      }, alert.condition, "") == alert.target_type
+    ])
+    error_message = "An alert's condition must be one of uptime, error_rate or latency for a service, failed_run for a job, and cpu, memory or disk for a database."
+  }
+
+  validation {
+    condition = alltrue([
+      for alert in values(var.alerts) : (
+        contains(["uptime", "failed_run"], alert.condition) ? alert.threshold == null
+        : alert.threshold != null && floor(alert.threshold) == alert.threshold && (
+          alert.condition == "latency" ? alert.threshold >= 100 && alert.threshold <= 60000 : alert.threshold >= 1 && alert.threshold <= 100
+        )
+      )
+    ])
+    error_message = "An uptime or failed-run alert has no threshold; a latency threshold is a whole number of milliseconds from 100 to 60000, and every other threshold a whole percent from 1 to 100."
+  }
+
+  validation {
+    condition = alltrue([
+      for alert in values(var.alerts) : (
+        (alert.condition == "uptime" || alert.path == "/")
+        && startswith(alert.path, "/") && length(alert.path) <= 200 && !can(regex("[?#\"\\\\[:space:][:cntrl:]]", alert.path))
+      )
+    ])
+    error_message = "Only an uptime alert has a path, which starts with /, has at most 200 characters, and has no ? or # or spaces."
+  }
+
+  validation {
+    condition = alltrue([
+      for alert in values(var.alerts) : length(alert.emails) >= 1 && length(alert.emails) <= 5 && alltrue([
+        for email in alert.emails : length(email) <= 254 && can(regex("^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$", email))
+      ])
+    ])
+    error_message = "An alert emails 1 to 5 addresses, each in lowercase."
+  }
+}
+
+# The environment and its application as people name them, for the text of the alerts. Null when
+# Soldeck does not send it: the text then says "this environment".
+variable "environment_label" {
+  type = object({
+    environment = string
+    application = string
+  })
+  default = null
 }

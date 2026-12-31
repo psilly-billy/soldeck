@@ -62,7 +62,7 @@ import {
 export type TeardownPlan = Readonly<Pick<TeardownSavedPlan, 'planRef' | 'planDigest'>>;
 
 export type Target = Pick<OpenTofuEnvironment, 'organizationId' | 'environmentId' | 'projectId' | 'region' | 'protectionTier' | 'externalDatabaseBindings' | 'cloudTargetId'
-  | 'installId' | 'ownPreviousInstallIds' | 'instance' | 'mayCreateRecordsBucket'>;
+  | 'installId' | 'ownPreviousInstallIds' | 'instance' | 'mayCreateRecordsBucket' | 'environmentLabel'>;
 type Command = TofuExecutor;
 export type RunCommand = TofuRunCommand;
 

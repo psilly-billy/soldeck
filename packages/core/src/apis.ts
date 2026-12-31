@@ -69,6 +69,8 @@ export interface ProjectApiUsage {
   buckets: number;
   /** Pub/Sub topics Soldeck manages. Missing means none. */
   topics?: number;
+  /** Alerts Soldeck manages (Cloud Monitoring). Missing means none. */
+  alerts?: number;
   /** Cloud Scheduler jobs made outside Soldeck that were found in this project. */
   outsideSchedules?: number;
   /**
@@ -129,6 +131,7 @@ function usageReasons(usage: ProjectApiUsage): Record<string, string[]> {
   add('storage.googleapis.com', usage.buckets > 0 && `Used by ${count(usage.buckets, 'bucket')} in this project.`);
   add('pubsub.googleapis.com', receiver && "Carries GitHub pushes from Soldeck's GitHub webhook receiver to Soldeck.");
   add('pubsub.googleapis.com', (usage.topics ?? 0) > 0 && `Used by ${count(usage.topics ?? 0, 'topic')} in this project.`);
+  add('monitoring.googleapis.com', (usage.alerts ?? 0) > 0 && `Runs ${count(usage.alerts ?? 0, 'alert')} in this project.`);
   const other = usage.otherInstall;
   if (other) {
     const otherWorkloads = workloadPhrase(other);

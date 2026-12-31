@@ -28,6 +28,7 @@ import {
   rememberAttemptedApply, forgetAttemptedApplies,
 } from './structural-change-records';
 import { forgetTopicWorkloads } from './topic-records';
+import { environmentLabel, forgetWatchingAlerts } from './alert-records';
 import {
   STRUCTURAL_LEASE_RENEW_MS, STRUCTURAL_LEASE_SECONDS, StructuralLeaseLostError, claimChange, leasedStatusOf, lockLeasedChange,
   releaseLease, renewWhileRunning, retryAfterLease, settle, type Settled, type StructuralLease,
@@ -56,7 +57,7 @@ async function loadDesiredResources(client: PoolClient, execution: OpenTofuEnvir
       SELECT id, resource_type AS "resourceType", applied_spec AS spec
       FROM managed_resources WHERE organization_id = $1 AND environment_id = $2
         AND adoption IS NULL AND released_at IS NULL
-        AND applied_spec IS NOT NULL AND resource_type IN ('database', 'service', 'job', 'secret', 'bucket', 'topic')
+        AND applied_spec IS NOT NULL AND resource_type IN ('database', 'service', 'job', 'secret', 'bucket', 'topic', 'alert')
       ORDER BY id`, [execution.organizationId, execution.environmentId]);
     execution.appliedDatabaseWorkloads = rows;
     // What applies since the last successful one tried to set, and may have written (migration 062).
@@ -64,7 +65,7 @@ async function loadDesiredResources(client: PoolClient, execution: OpenTofuEnvir
       SELECT id, resource_type AS "resourceType", attempt.value AS spec
       FROM managed_resources CROSS JOIN LATERAL jsonb_array_elements(attempted_specs) WITH ORDINALITY AS attempt(value, position)
       WHERE organization_id = $1 AND environment_id = $2 AND adoption IS NULL AND released_at IS NULL
-        AND resource_type IN ('database', 'service', 'job', 'secret', 'bucket', 'topic')
+        AND resource_type IN ('database', 'service', 'job', 'secret', 'bucket', 'topic', 'alert')
       ORDER BY id, attempt.position`, [execution.organizationId, execution.environmentId]);
     execution.attemptedSpecs = attempted;
     // When those applies ran (first reached 'applying', ended) and how each ended, per resource: a
@@ -127,6 +128,10 @@ async function finish(client: PoolClient, environment: TargetEnvironment, change
     }
     if (change.action === 'destroy' && done?.resourceType === 'job') {
       await forgetTopicWorkloads(client, change.organizationId, change.environmentId, [done.name]);
+    }
+    // The same change deleted the policies of the alerts that watched it (monitoring.tf).
+    if (change.action === 'destroy' && (done?.resourceType === 'service' || done?.resourceType === 'job' || done?.resourceType === 'database')) {
+      await forgetWatchingAlerts(client, change.organizationId, change.environmentId, [{ type: done.resourceType, name: done.name }]);
     }
     const { rows: members } = await client.query<{ id: string; name: string; resourceType: ManagedResourceType }>(`
       SELECT id, name, resource_type AS "resourceType" FROM managed_resources
@@ -315,6 +320,8 @@ export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTo
       execution.databaseDeletions = await confirmedDatabaseDeletions(client, organizationId, environment.id);
       // A service whose automatic promotion is paused keeps its traffic when its settings change.
       execution.pausedServices = await pausedServices(client, organizationId, environment.projectId, environment.region);
+      // Its alerts name the environment and its application in their text.
+      execution.environmentLabel = await environmentLabel(client, organizationId, environment.id);
       // Worker-side gate: an environment from a copy of another install's database is never
       // planned, applied or reconciled here, unless the user accepted the warning for this change.
       const confirmedOverrides = await changeConfirmedOverrides(client, organizationId, changeId);

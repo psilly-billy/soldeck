@@ -22,6 +22,7 @@ import {
   oneLine, settingChangeLine, settingValue, SETTING_LINE_INDENT, SETTING_WORDS, type SettingName, type SettingWords,
 } from '../../../packages/core/src/setting-change-words';
 import { topicVariableWords } from '../../../packages/core/src/topics';
+import { firewallFromPolicyRules, firewallWords } from '../../../packages/core/src/service-firewall';
 
 type Value = unknown;
 type Block = Record<string, Value>;
@@ -113,6 +114,11 @@ const names = (value: Value) => listOf(value).map(item => String(item).slice(Str
 /** A workload's volumes other than its Cloud SQL connections. */
 const otherVolumes = (volumes: Value) => listOf(volumes).filter(volume =>
   !(isObject(volume) && listOf(volume.cloud_sql_instance).length > 0));
+/** A Cloud Armor policy's rules as the form words them; rules the module does not make read as set. */
+const firewallRules = (rules: Value) => {
+  const firewall = firewallFromPolicyRules(rules);
+  return firewall ? firewallWords(firewall) : isEmpty(rules) ? null : 'set outside Soldeck';
+};
 
 const workload = (prefix: string): Record<string, Field> => ({
   [`${prefix}.containers.resources.limits.memory`]: 'memory',
@@ -227,7 +233,8 @@ export const FIELDS: Record<string, Record<string, Field>> = {
     network: 'network', service: 'name', reserved_peering_ranges: ['reservedRanges', names],
   },
   google_compute_region_network_endpoint_group: { name: 'name', description: 'description', region: 'region' },
-  google_compute_backend_service: { name: 'name', description: 'description' },
+  google_compute_backend_service: { name: 'name', description: 'description', security_policy: ['firewallAttached', presence] },
+  google_compute_security_policy: { name: 'name', description: 'description', rule: ['firewallRules', firewallRules] },
   google_compute_managed_ssl_certificate: { name: 'name', description: 'description', 'managed.domains': 'domains' },
   google_compute_url_map: { name: 'name', description: 'description' },
   google_compute_target_https_proxy: { name: 'name', description: 'description' },
@@ -274,6 +281,22 @@ export const FIELDS: Record<string, Record<string, Field>> = {
   google_pubsub_topic_iam_member: { topic: ['name', names], role: 'role', member: 'member' },
   google_pubsub_subscription_iam_member: { subscription: ['name', names], role: 'role', member: 'member' },
   google_service_account_iam_member: { service_account_id: ['name', names], role: 'role', member: 'member' },
+  // Alerts (infra/opentofu/serverless-core/monitoring.tf). Filters and channel ids mean nothing to a
+  // person, so what a policy watches and where it sends say only that they change.
+  google_monitoring_alert_policy: {
+    display_name: 'alertTitle', enabled: 'alertEnabled', conditions: 'alertWatches', documentation: 'alertText',
+    notification_channels: 'alertEmails', 'alert_strategy.auto_close': 'alertAutoClose', alert_strategy: 'alertAutoClose',
+    severity: 'alertSeverity', combiner: 'alertCombiner',
+  },
+  google_monitoring_uptime_check_config: {
+    display_name: 'alertTitle', 'http_check.path': 'uptimePath', http_check: 'uptimeRequest', monitored_resource: 'uptimeTarget',
+    period: 'uptimeEvery', timeout: 'uptimeTimeout', selected_regions: 'uptimeRegions', content_matchers: 'uptimeRequest',
+    checker_type: 'uptimeRequest', log_check_failures: 'uptimeRequest',
+  },
+  google_monitoring_notification_channel: {
+    display_name: 'alertTitle', enabled: 'alertEnabled', type: 'alertEmails', 'labels.email_address': 'emailAddress',
+    description: 'description',
+  },
 };
 
 /**
@@ -307,6 +330,17 @@ const IGNORED: Record<string, string[]> = {
     'settings.backup_configuration.backup_retention_settings.retention_unit', 'settings.retain_backups_on_delete'],
   google_storage_bucket: ['soft_delete_policy.effective_time'],
   google_service_account: ['member', 'email', 'name'],
+  // Google's own ids and records of who changed a policy last; `force_delete` is OpenTofu's only.
+  google_monitoring_alert_policy: ['name', 'creation_record', 'conditions.name'],
+  google_monitoring_uptime_check_config: ['name', 'uptime_check_id'],
+  google_monitoring_notification_channel: ['name', 'verification_status', 'force_delete'],
+};
+
+/** Top-level attributes that are settings of one kind although NOISE holds their name: a policy's conditions. */
+const SETTING_NOT_NOISE: Record<string, string> = { google_monitoring_alert_policy: 'conditions' };
+const noiseAt = (type: string, path: string) => {
+  const top = path.split('.')[0]!;
+  return NOISE.has(top) && SETTING_NOT_NOISE[type] !== top;
 };
 
 /** Lists whose order matters, compared item by item ("Container arguments: order changed"). */
@@ -375,6 +409,7 @@ const CREATE_SUMMARY: Record<string, string[]> = {
   google_compute_subnetwork: ['ip_cidr_range'],
   google_compute_global_address: ['prefix_length'],
   google_compute_managed_ssl_certificate: ['managed.domains'],
+  google_compute_security_policy: ['rule'],
   google_dns_record_set: ['managed_zone'],
   google_dns_managed_zone: ['visibility'],
   google_pubsub_subscription: ['push_config.push_endpoint'],
@@ -455,7 +490,7 @@ interface Walk {
 
 /** True for a path that a preview never lists: output-only, written by Soldeck itself, or ignored by the module. */
 export function neverListed(type: string, path: string): boolean {
-  return NOISE.has(path.split('.')[0]!) || (IGNORED[type] ?? []).some(parent => within(path, parent));
+  return noiseAt(type, path) || (IGNORED[type] ?? []).some(parent => within(path, parent));
 }
 const ignored = neverListed;
 /** Named by a sentence: changed outside Soldeck (`resource_drift`), or named by a Service sentence. */
@@ -465,6 +500,8 @@ const outside = (walk: Walk, path: string) => walk.drifted.some(other => within(
 function walkChange(walk: Walk, before: Value, after: Value, unknown: Value, masks: [Value, Value], path: string) {
   if (path && ignored(walk.type, path)) return;
   const field = path ? fieldOf(walk.type, path) : null;
+  // A firewall policy the same change makes has no link yet; the backend gets it attached all the same.
+  if (field?.setting === 'firewallAttached' && unknown === true) return walkChange(walk, before, 'attached', undefined, masks, path);
   const unknownHere = unknown === true;
   if (field) {
     if (outside(walk, path)) return;

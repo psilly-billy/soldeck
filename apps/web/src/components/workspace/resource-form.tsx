@@ -47,6 +47,8 @@ import { CostEstimatePanel } from './cost-estimate-panel';
 import { ServiceEnvFields } from './service-env-fields';
 import { ExposureChoice } from '@/components/services/exposure-choice';
 import { ServiceDomainFields, domainsGate } from '@/components/services/service-domain-fields';
+import { FirewallRulesSection } from '@/components/services/firewall-rules-section';
+import { firewallGate, hasFirewallSettings, reconcileFirewallWithDomains } from '@/components/services/firewall-rules-model';
 import {
   PUBLIC_ACCESS_STATEMENT, exposureFromSpec, publicExposureGate, turnsPublicOn,
 } from '@/components/services/service-exposure';
@@ -67,6 +69,7 @@ import { DatabaseSettingsFields } from './database-settings-fields';
 import { SecretVariableFields } from '@/components/secrets/secret-variable-fields';
 import { secretVariablesProblem } from '@/components/secrets/secret-variables-model';
 import { TopicForm } from '@/components/topics/topic-form';
+import { AlertForm } from '@/components/alerts/alert-form';
 import { topicEnvFor, topicVariableWords } from '../../../../../packages/core/src/topics';
 
 export function ResourceForm(props: {
@@ -81,11 +84,14 @@ export function ResourceForm(props: {
   if (props.state.kind === 'topic') {
     return <TopicForm {...props} />;
   }
-  return <NonTopicResourceForm {...props} state={props.state as ResourceFormState & { kind: Exclude<ResourceFormState['kind'], 'topic'> }} />;
+  if (props.state.kind === 'alert') {
+    return <AlertForm {...props} />;
+  }
+  return <NonTopicResourceForm {...props} state={props.state as ResourceFormState & { kind: Exclude<ResourceFormState['kind'], 'topic' | 'alert'> }} />;
 }
 
 function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose }: {
-  state: ResourceFormState & { kind: Exclude<ResourceFormState['kind'], 'topic'> };
+  state: ResourceFormState & { kind: Exclude<ResourceFormState['kind'], 'topic' | 'alert'> };
   submitting: boolean;
   setSubmitting: (submitting: boolean) => void;
   intro?: ReactNode;
@@ -153,6 +159,8 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
   // (shown as removed when that service is gone).
   const [initialInvokers] = useState(values.invokers);
   const [hadDomains] = useState(values.domains.trim() !== '');
+  const [hadFirewall] = useState(() => hasFirewallSettings(values.firewall));
+  const [firewallClearedNotice, setFirewallClearedNotice] = useState(false);
   const callers = new Map<string, WorkloadOption>();
   for (const item of managed) {
     if (item.resourceType === 'service' && !item.releasedAt && !item.adoption && item.name !== values.name) {
@@ -537,14 +545,35 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
                   hasOwnAddress={values.ownUrlEnv.length > 0}
                   deniedReason={domainsGate(gate)}
                   disabled={submitting}
-                  onDomains={value => setValues(current => ({
-                    ...current,
-                    domains: value,
-                    // Clearing the last domain unticks "Only answer on these domains".
-                    domainsOnly: formDomains(value).length > 0 ? current.domainsOnly : false,
-                  }))}
+                  onDomains={value => {
+                    const nextHasDomains = formDomains(value).length > 0;
+                    const { cleared } = reconcileFirewallWithDomains(values.firewall, nextHasDomains);
+                    if (cleared) setFirewallClearedNotice(true);
+                    else if (nextHasDomains) setFirewallClearedNotice(false);
+                    setValues(current => ({
+                      ...current,
+                      domains: value,
+                      // Clearing the last domain unticks "Only answer on these domains" and clears firewall rules.
+                      domainsOnly: nextHasDomains ? current.domainsOnly : false,
+                      firewall: reconcileFirewallWithDomains(current.firewall, nextHasDomains).firewall,
+                    }));
+                  }}
                   onDomainsOnly={checked => set('domainsOnly', checked)}
                   onDnsZone={value => set('dnsZone', value)}
+                />
+                <FirewallRulesSection
+                  values={values.firewall}
+                  hasDomains={formDomains(values.domains).length > 0}
+                  domainsOnly={values.domainsOnly}
+                  internal={values.exposure === 'internal'}
+                  hadFirewall={hadFirewall}
+                  clearedNotice={firewallClearedNotice}
+                  deniedReason={firewallGate(gate)}
+                  disabled={submitting}
+                  onChange={next => {
+                    setFirewallClearedNotice(false);
+                    set('firewall', next);
+                  }}
                 />
               </>
             )}

@@ -30,7 +30,8 @@ Soldeck creates, changes and deletes these, as your Google account:
 - Cloud Storage buckets
 - Secret Manager secrets
 - Pub/Sub topics, with publisher grants and push or pull subscriptions
-- what those need: a service account for each service and job, the private network and private DNS zone that databases and private service calls use, the image repository and builds for deploys from GitHub, a pull-through repository for images from ghcr.io and quay.io, and for custom domains an HTTPS load balancer or a domain mapping
+- Cloud Monitoring alerts and uptime checks for services, jobs and databases, emailed by Google
+- what those need: a service account for each service and job, the private network and private DNS zone that databases and private service calls use, the image repository and builds for deploys from GitHub, a pull-through repository for images from ghcr.io and quay.io, and for custom domains an HTTPS load balancer (with optional Cloud Armor firewall rules) or a domain mapping
 - in a project: who has which role, service accounts, which APIs are on, and monthly budget alerts; also new projects and their billing link
 
 Soldeck does not manage virtual machines, GKE clusters, load balancers and DNS beyond what a service's own domains need, queues (Cloud Tasks), SQL Server databases, or anything outside Google Cloud. The project map shows networks, load balancers, virtual machines, GKE clusters and DNS, read-only. Resources in your projects that Soldeck did not create are listed: you can run day-to-day actions on them or delete them, but not change their settings. See [Known limits](docs/known-limits.md).
@@ -53,7 +54,7 @@ Everything in this list works today. Each line links to its guide.
 - Deploys a service from a container image (Artifact Registry, or a public image from Docker Hub, ghcr.io or quay.io, by tag or digest), or from a GitHub repository that Cloud Build builds for you. [Guide](docs/services.md)
 - Deploys again when you push to a branch. [Guide](docs/github-deploys.md)
 - Splits traffic between revisions (deployed versions of a service), sends all traffic to one, and rolls back. [Guide](docs/services.md#deploy-history-traffic-and-rollback)
-- Gives a service your own domains over HTTPS, through a load balancer Soldeck creates for the environment (any region), or with Cloud Run's direct domain mapping where Google offers it. [Guide](docs/services.md#custom-domains)
+- Gives a service your own domains over HTTPS, through a load balancer Soldeck creates for the environment (any region), or with Cloud Run's direct domain mapping where Google offers it, with optional Google Cloud Armor firewall rules (allow or block by address range or country, plus per-address rate limiting). [Domains](docs/services.md#custom-domains) · [Firewall rules](docs/services.md#firewall-rules)
 - Shows logs, requests, error rate and latency for each revision. [Guide](docs/services.md#logs-and-metrics)
 - Runs a job on demand or on a cron schedule, and keeps its run history and logs. [Guide](docs/jobs-and-schedules.md)
 
@@ -68,11 +69,12 @@ Everything in this list works today. Each line links to its guide.
 
 ![A database page: instance facts, start, stop and restart, and the services connected to it](docs/images/database.png)
 
-**Buckets, secrets and topics**
+**Buckets, secrets, topics and alerts**
 
 - Creates a bucket with versioning, lifecycle rules and public access prevention. [Guide](docs/buckets.md)
 - Creates a secret, sets its value and rotates it. The value goes straight to Secret Manager; Soldeck does not keep it. [Guide](docs/secrets.md)
 - Creates a Pub/Sub topic with chosen publishers, HTTPS push delivery to services and pull subscriptions for services and jobs, setting `SOLDECK_TOPIC_<NAME>` and `SOLDECK_SUBSCRIPTION_<NAME>` automatically. [Guide](docs/topics.md)
+- Creates Cloud Monitoring alerts and uptime checks watching a service, job or database in the environment, with Google emailing 1 to 5 addresses when a rule fires. [Guide](docs/alerts.md)
 - Connects a service or job to a database, bucket or secret. Each service and job runs as its own service account, with access only to what you connected. [Guide](docs/service-operations.md)
 
 **Access, APIs and cost**

@@ -112,5 +112,6 @@ Activity records one **Send traffic to new settings** entry per service, with th
 ## Related pages
 
 - [Services](services.md): deploying, traffic controls and rollback in everyday use.
+- [Alerts and uptime checks](alerts.md): uptime, server error rate, latency and failed-run alerts via Google Cloud Monitoring.
 - [Fix a deploy or build](fix-deploys.md): a deploy, build or rollout that failed.
 - [Safety and permissions](safety-and-permissions.md): what Soldeck asks before it acts.

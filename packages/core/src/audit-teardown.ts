@@ -442,7 +442,7 @@ export function isTeardownFinishing(run: Pick<EnvironmentTeardownRun, 'status' |
 }
 
 const PREVIEW_LABELS: Record<ManagedResourceType, string> = {
-  service: 'Service', job: 'Job', database: 'Database', secret: 'Secret', bucket: 'Bucket', topic: 'Topic',
+  service: 'Service', job: 'Job', database: 'Database', secret: 'Secret', bucket: 'Bucket', topic: 'Topic', alert: 'Alert',
 };
 
 /**

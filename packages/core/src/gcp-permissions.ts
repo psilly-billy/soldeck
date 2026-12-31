@@ -1,3 +1,6 @@
+import { ALERT_PERMISSION } from './alerts';
+import { FIREWALL_PERMISSION } from './service-firewall';
+
 /**
  * What the signed-in Google account can do in a GCP project.
  *
@@ -131,10 +134,16 @@ export const PROJECT_VISIBLE_PERMISSION = 'resourcemanager.projects.get';
  * - `pubsub.topics.create` (`PUBSUB_TOPIC_PERMISSION`): adding a topic to an environment. One
  *   permission stands for the set a topic needs (its subscriptions and their grants): the roles that
  *   hold it (`roles/pubsub.editor`, `roles/pubsub.admin`, Editor, Owner) hold the others it uses.
+ * - `monitoring.alertPolicies.create` (`ALERT_PERMISSION`, packages/core/src/alerts.ts): adding an
+ *   alert to an environment. It stands for the set an alert needs (its email channels and uptime check).
  * - `dns.managedZones.create` (`PRIVATE_DNS_ZONE_PERMISSION`): giving an Internal service its first
  *   caller, which creates the environment's private DNS zone for run.app
  *   (packages/core/src/private-service-calls.ts). The roles that hold it (`roles/dns.admin`, Editor,
  *   Owner) also hold `dns.networks.bindPrivateDNSZone` and the record permissions the zone needs.
+ * - `compute.securityPolicies.create` (`FIREWALL_PERMISSION`, packages/core/src/service-firewall.ts):
+ *   adding firewall rules to a service's domains, which creates its Cloud Armor policy. One
+ *   permission stands for the set: Editor and Owner, which hold it, also hold attaching the policy to
+ *   the service's load balancer backend (`compute.backendServices.setSecurityPolicy`).
  *
  * A cached answer stored before a permission was added here does not say whether the account holds
  * it. Such a permission is listed in `GcpProjectAccess.unknown` and is never gated on until Google
@@ -155,7 +164,7 @@ export const SERVICE_ACCOUNT_ENABLE_PERMISSION = 'iam.serviceAccounts.enable';
 export const EXTRA_CHECKED_PERMISSIONS: readonly string[] = [
   'cloudscheduler.jobs.delete', NETWORK_CLEANUP_PERMISSION, PROJECT_DELETE_CHECKED_PERMISSION,
   SERVICE_ACCOUNT_DISABLE_PERMISSION, SERVICE_ACCOUNT_ENABLE_PERMISSION, LOAD_BALANCER_PERMISSION,
-  PUBSUB_TOPIC_PERMISSION, PRIVATE_DNS_ZONE_PERMISSION,
+  PUBSUB_TOPIC_PERMISSION, PRIVATE_DNS_ZONE_PERMISSION, ALERT_PERMISSION, FIREWALL_PERMISSION,
 ];
 
 /** Every permission Soldeck asks Google about, de-duplicated, in a stable order. */

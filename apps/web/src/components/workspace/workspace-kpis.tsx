@@ -85,8 +85,9 @@ export function WorkspaceKpis({ className }: { className?: string }) {
   const secrets = countBy(resources, 'secret', ops, liveDbs);
   const buckets = countBy(resources, 'bucket', ops, liveDbs);
   const topics = countBy(resources, 'topic', ops, liveDbs);
-  const dataTotal = databases.total + secrets.total + buckets.total + topics.total;
-  const dataFailing = databases.failing + secrets.failing + buckets.failing + topics.failing;
+  const alerts = countBy(resources, 'alert', ops, liveDbs);
+  const dataTotal = databases.total + secrets.total + buckets.total + topics.total + alerts.total;
+  const dataFailing = databases.failing + secrets.failing + buckets.failing + topics.failing + alerts.failing;
 
   return (
     <div
@@ -124,6 +125,7 @@ export function WorkspaceKpis({ className }: { className?: string }) {
               : plural(secrets.total, 'secret')),
             buckets.total > 0 && plural(buckets.total, 'bucket'),
             topics.total > 0 && plural(topics.total, 'topic'),
+            alerts.total > 0 && plural(alerts.total, 'alert'),
           ].filter(Boolean).join(' · ')}
         alert={dataFailing > 0 ? `${dataFailing} failing` : undefined}
         loading={countsLoading}

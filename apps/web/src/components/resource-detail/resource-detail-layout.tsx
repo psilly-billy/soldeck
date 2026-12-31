@@ -37,7 +37,7 @@ import type { ResourceStatus } from '@/lib/status';
 import type { ManageableKind as ResourceKind, ResourceOrigin } from '@/components/workspace/model';
 import { RESOURCE_KINDS } from '@/components/workspace/model';
 import { KindIcon, OriginBadge, StatusBadge } from '@/components/workspace/primitives';
-import { workspaceHref } from '@/lib/workspace-urls';
+import { workspaceHref, type ResourceKindFilter } from '@/lib/workspace-urls';
 import { DetailEmptyState } from './detail-states';
 import {
   DETAIL_TAB_SPECS, OBSERVABILITY_TAB, OBSERVABILITY_TAB_LABEL, OVERVIEW_TAB, OVERVIEW_TAB_LABEL, SETTINGS_TAB,
@@ -551,7 +551,7 @@ export function ResourceDetailLayout({
   }), [refreshKey, sectionState, selectSection]);
 
   // "Back" from a detail page is the Resources tab the row lives on.
-  const resourcesTab = { tab: 'resources', kind } as const;
+  const resourcesTab = { tab: 'resources', kind: kind as ResourceKindFilter } as const;
   const kindLabel = RESOURCE_KINDS[kind].label;
   const settingsEmpty = !settings && !dangerZone;
   const orderedMenu = orderMenuItems(menuItems, consoleUrl);

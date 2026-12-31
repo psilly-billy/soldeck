@@ -16,7 +16,7 @@ import { inspectHref, isValidInspectId, type InspectTarget } from './inspect-url
 import { projectHref, workspaceHref } from './workspace-urls';
 
 const RESOURCE_NOUNS: Readonly<Record<string, string>> = {
-  service: 'service', job: 'job', database: 'database', secret: 'secret', bucket: 'bucket', schedule: 'schedule', topic: 'topic',
+  service: 'service', job: 'job', database: 'database', secret: 'secret', bucket: 'bucket', schedule: 'schedule', topic: 'topic', alert: 'alert',
 };
 
 /** "the change that adds the database orders-db", "a deploy of web", "the teardown of staging". */

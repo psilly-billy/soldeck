@@ -19,6 +19,7 @@ import { buttonVariants } from '@/components/ui/button';
 import { workspaceHref } from '@/lib/workspace-urls';
 import { deleteActionLabel } from '@/components/workspace/model';
 import { Panel } from '@/components/workspace/primitives';
+import { WatchedResourceAlertsPanel } from '@/components/alerts/watched-resource-alerts';
 import type { ServiceDetailProps, ServiceStructuralControls } from './service-detail-model';
 import { ServiceDetailBody } from './service-detail-body';
 export {
@@ -41,7 +42,7 @@ export function ServiceDetail(props: ServiceDetailProps) {
 
 function ManagedServiceDetail(props: ServiceDetailProps & { workspaceSeed: DetailResourceSeed }) {
   const resource = useDetailResource(props.workspaceSeed);
-  const { locked, lockReason, openForm, target, managed } = useWorkspace();
+  const { locked, lockReason, openForm, target, managed, resources } = useWorkspace();
   const gate = useWorkspaceGate();
   const { loading: accessLoading } = useProjectAccess({ cloudTargetId: target.id, project: target.displayName || target.projectId });
   const disconnected = props.disconnected;
@@ -73,6 +74,21 @@ function ManagedServiceDetail(props: ServiceDetailProps & { workspaceSeed: Detai
       structural={{
         menuItems: structuralItems,
         topicSpecs,
+        alertsPanel: (
+          <WatchedResourceAlertsPanel
+            targetType="service"
+            targetName={props.serviceName}
+            managed={managed}
+            disconnected={disconnected}
+            locked={locked}
+            lockReason={lockReason}
+            onAddAlert={() => openForm('alert', undefined, { initialSpec: { target: { type: 'service', name: props.serviceName } } })}
+            onEditAlert={alertName => {
+              const row = resources.find(item => item.kind === 'alert' && item.origin === 'managed' && item.name === alertName);
+              if (row) openForm('alert', row);
+            }}
+          />
+        ),
         settings: (
           <ResourceConfigurationSettings
             resource={resource}

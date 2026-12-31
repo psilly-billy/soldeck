@@ -35,15 +35,15 @@ export function resourceDisplayStatus(
     return resource.statusInfo;
   }
   if (resource.busy) {
-    // A topic has no status of an existing resource to fall back on: Soldeck lists only topics it created.
-    return resource.kind === 'topic'
+    // A topic or alert has no status of an existing resource to fall back on: Soldeck lists only ones it created.
+    return resource.kind === 'topic' || resource.kind === 'alert'
       ? statusFromStructuralResource({ status: resource.statusLabel || 'updating', provisioned: resource.provisioned })
       : statusFromExternalResource({ resourceType: resource.kind, status: resource.statusLabel || 'updating' });
   }
   if (resource.kind === 'bucket') {
     return statusFromBucket({ status: resource.status, provisioned: resource.provisioned });
   }
-  return resource.origin === 'managed' || resource.kind === 'topic'
+  return resource.origin === 'managed' || resource.kind === 'topic' || resource.kind === 'alert'
     ? statusFromStructuralResource({ status: resource.status, provisioned: resource.provisioned })
     : statusFromExternalResource({ resourceType: resource.kind, status: resource.status });
 }

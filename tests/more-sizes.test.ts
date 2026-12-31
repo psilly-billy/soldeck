@@ -198,12 +198,14 @@ describe('the records copy', () => {
     expect(parseJobSpec(read.resources.find(resource => resource.type === 'job')!.spec)).toEqual(oldJob);
   });
 
-  test('a new copy keeps the time zone and the bigger sizes, and is format 8, which an older Soldeck refuses', () => {
-    expect(ENVIRONMENT_RECORDS_FORMAT_VERSION).toBe(8);
+  test('a new copy keeps the time zone and the bigger sizes, and is format 8 or later, which an older Soldeck refuses', () => {
+    expect(ENVIRONMENT_RECORDS_FORMAT_VERSION).toBeGreaterThanOrEqual(8);
     const records = buildEnvironmentRecords(source({ ...oldJob, cpuPreset: '8', memoryPreset: '32Gi', timeZone: 'Europe/Berlin' }, { ...database, tierPreset: 'xlarge' }));
     const read = parseEnvironmentRecords(JSON.stringify(records));
     expect(read.resources.find(resource => resource.type === 'job')!.spec).toMatchObject({ timeZone: 'Europe/Berlin', cpuPreset: '8', memoryPreset: '32Gi' });
     expect(read.resources.find(resource => resource.type === 'database')!.spec).toMatchObject({ tierPreset: 'xlarge' });
-    expect(() => parseEnvironmentRecords(JSON.stringify({ ...records, formatVersion: 9 }))).toThrow(/records format 9; this version reads up to 8/);
+    const newer = ENVIRONMENT_RECORDS_FORMAT_VERSION + 1;
+    expect(() => parseEnvironmentRecords(JSON.stringify({ ...records, formatVersion: newer })))
+      .toThrow(`records format ${newer}; this version reads up to ${ENVIRONMENT_RECORDS_FORMAT_VERSION}`);
   });
 });
