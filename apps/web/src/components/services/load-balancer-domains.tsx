@@ -13,6 +13,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Copy, Globe2 } from 'lucide-react';
 import type { DomainCertificateState, ServiceLoadBalancerResponse } from '@soldeck/core';
 import { RelativeTime } from '@/components/relative-time';
+import { useProjectAccess } from '@/components/project-access';
 import { useDetailRefresh } from '@/components/resource-detail/resource-detail-layout';
 import { ConsoleLink, InlineAlert, Panel, StatusPill } from '@/components/workspace/primitives';
 import type { Tone } from '@/components/workspace/model';
@@ -20,6 +21,8 @@ import { ApiError, errorMessage, fetchJson, isAbortError } from '@/lib/api';
 import { serviceFirewall } from '../../../../../packages/core/src/service-firewall';
 import { sameFirewall } from './firewall-rules-model';
 import { ServiceFirewallSummary } from './firewall-rules-summary';
+import { CDN_CLEAR_DISCONNECTED, cdnClearGate, sameCdn, serviceCdn } from './cdn-model';
+import { ServiceCdnSummary } from './cdn-summary';
 
 const POLL_MS = 15_000;
 
@@ -47,13 +50,17 @@ export function LoadBalancerDomainsPanel({
   disconnected,
   managedSpec,
   appliedSpec,
+  clearCacheDeniedReason,
 }: {
   resourceId: string;
   disconnected: boolean;
   managedSpec?: Record<string, unknown> | null;
   appliedSpec?: Record<string, unknown> | null;
+  /** Why the account may not clear the cache (`cdnClearGate`), or null. Falls back to `useProjectAccess`. */
+  clearCacheDeniedReason?: string | null;
 }) {
   const { refreshKey } = useDetailRefresh();
+  const { gate } = useProjectAccess();
   const [data, setData] = useState<ServiceLoadBalancerResponse | null>(null);
   const [error, setError] = useState('');
   // A service Soldeck did not create has no domains here: the panel is left out.
@@ -118,6 +125,25 @@ export function LoadBalancerDomainsPanel({
         : 'Updated firewall rules are saved on this service and waiting for the change to be applied.'
     : null;
   const domainsOnly = data?.domainsOnly ?? ((appliedSpec ?? managedSpec)?.domainsOnly === true);
+  const savedCdn = serviceCdn(managedSpec);
+  const liveCdn = serviceCdn(appliedSpec);
+  const apiCdn = serviceCdn(data);
+  const shownCdn = appliedSpec !== undefined
+    ? (liveCdn ?? savedCdn)
+    : (savedCdn ?? apiCdn);
+  const appliedHasCdn = appliedSpec !== undefined ? liveCdn !== null : apiCdn !== null;
+  const cdnPendingNote = appliedSpec !== undefined && !sameCdn(liveCdn, savedCdn)
+    ? !liveCdn && savedCdn
+      ? 'Saved on this service and not applied yet. Approve and apply the change in the environment to turn caching on.'
+      : liveCdn && !savedCdn
+        ? 'Turning caching off is saved on this service and waiting for the change to be applied.'
+        : 'Updated caching settings are saved on this service and waiting for the change to be applied.'
+    : null;
+  const clearDisabledReason = disconnected
+    ? CDN_CLEAR_DISCONNECTED
+    : clearCacheDeniedReason !== undefined
+      ? clearCacheDeniedReason
+      : cdnClearGate(gate);
   return (
     <Panel className="grid gap-4 p-5" data-testid="load-balancer-domains">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -206,6 +232,16 @@ export function LoadBalancerDomainsPanel({
           firewall={shownFirewall}
           domainsOnly={domainsOnly}
           pendingNote={firewallPendingNote}
+        />
+      )}
+
+      {shownCdn && (
+        <ServiceCdnSummary
+          resourceId={resourceId}
+          cdn={shownCdn}
+          applied={appliedHasCdn}
+          pendingNote={cdnPendingNote}
+          clearDisabledReason={clearDisabledReason}
         />
       )}
     </Panel>

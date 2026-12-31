@@ -1,5 +1,6 @@
 import { ALERT_PERMISSION } from './alerts';
 import { FIREWALL_PERMISSION } from './service-firewall';
+import { CDN_CLEAR_PERMISSION } from './service-cdn';
 
 /**
  * What the signed-in Google account can do in a GCP project.
@@ -144,6 +145,11 @@ export const PROJECT_VISIBLE_PERMISSION = 'resourcemanager.projects.get';
  *   adding firewall rules to a service's domains, which creates its Cloud Armor policy. One
  *   permission stands for the set: Editor and Owner, which hold it, also hold attaching the policy to
  *   the service's load balancer backend (`compute.backendServices.setSecurityPolicy`).
+ *   Turning on caching on a service's domains (packages/core/src/service-cdn.ts) needs no
+ *   permission of its own: it is a setting of the same backend, which `LOAD_BALANCER_PERMISSION`
+ *   already gates.
+ * - `compute.urlMaps.invalidateCache` (`CDN_CLEAR_PERMISSION`, packages/core/src/service-cdn.ts):
+ *   clearing what Google has cached for a service's domains, on the environment's URL map.
  *
  * A cached answer stored before a permission was added here does not say whether the account holds
  * it. Such a permission is listed in `GcpProjectAccess.unknown` and is never gated on until Google
@@ -164,7 +170,7 @@ export const SERVICE_ACCOUNT_ENABLE_PERMISSION = 'iam.serviceAccounts.enable';
 export const EXTRA_CHECKED_PERMISSIONS: readonly string[] = [
   'cloudscheduler.jobs.delete', NETWORK_CLEANUP_PERMISSION, PROJECT_DELETE_CHECKED_PERMISSION,
   SERVICE_ACCOUNT_DISABLE_PERMISSION, SERVICE_ACCOUNT_ENABLE_PERMISSION, LOAD_BALANCER_PERMISSION,
-  PUBSUB_TOPIC_PERMISSION, PRIVATE_DNS_ZONE_PERMISSION, ALERT_PERMISSION, FIREWALL_PERMISSION,
+  PUBSUB_TOPIC_PERMISSION, PRIVATE_DNS_ZONE_PERMISSION, ALERT_PERMISSION, FIREWALL_PERMISSION, CDN_CLEAR_PERMISSION,
 ];
 
 /** Every permission Soldeck asks Google about, de-duplicated, in a stable order. */

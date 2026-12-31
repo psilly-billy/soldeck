@@ -962,6 +962,7 @@ export { migrateServiceCandidateRollout };
 export * from './resource-adoption';
 export * from './service-domains';
 export * from './load-balancer-domains';
+export * from './service-cache-clear';
 export * from './jobs';
 export * from './iam';
 export * from './apis';

@@ -85,6 +85,16 @@ variable "services" {
       otherwise  = string
       rate_limit = optional(number)
     }))
+    # Caching on the service's domains: Cloud CDN on its load balancer backend (cdn.tf).
+    # `cache_mode` "CACHE_ALL_STATIC" caches static files and what the service marks cacheable, keeping
+    # a copy `default_ttl` seconds when the service says nothing; "USE_ORIGIN_HEADERS" caches only what
+    # the service marks, for as long as it says, and takes no `default_ttl`. Null: no caching. Needs a
+    # domain, a public service (allow_unauthenticated) and no firewall: a cached copy is answered
+    # without the service or the firewall seeing the request.
+    cdn = optional(object({
+      cache_mode  = string
+      default_ttl = optional(number)
+    }))
     # Names of other services of this Environment that may call this one. Each one's runtime
     # service account gets roles/run.invoker on this service only, and the address of this service
     # in SOLDECK_SERVICE_URL_<NAME>. With internal ingress each caller is also attached to the
@@ -165,6 +175,22 @@ variable "services" {
       )
     ])
     error_message = "Firewall rules need a domain and at most 10 rules; each rule allows or blocks 1 to 10 addresses or ranges, or 1 to 5 two-letter country codes; something must be allowed; and the rate limit is a whole number from 10 to 10000 requests a minute."
+  }
+
+  # The limits of packages/core/src/service-cdn.ts.
+  validation {
+    condition = alltrue([
+      for service in values(var.services) : service.cdn == null ? true : (
+        length(service.domains) > 0 && service.allow_unauthenticated && service.firewall == null && (
+          service.cdn.cache_mode == "USE_ORIGIN_HEADERS"
+          ? service.cdn.default_ttl == null
+          : service.cdn.cache_mode == "CACHE_ALL_STATIC" && try(
+            floor(service.cdn.default_ttl) == service.cdn.default_ttl && service.cdn.default_ttl >= 60 && service.cdn.default_ttl <= 86400, false
+          )
+        )
+      )
+    ])
+    error_message = "Caching needs a domain, a public service and no firewall; its cache_mode is CACHE_ALL_STATIC with a default_ttl of 60 to 86400 whole seconds, or USE_ORIGIN_HEADERS without one."
   }
 
   validation {

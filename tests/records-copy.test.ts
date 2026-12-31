@@ -151,7 +151,7 @@ const ALLOWED_PATHS = new Set([
       'env[].name', 'env[].value', 'invokers', 'invokers[]', 'ownUrlEnv', 'ownUrlEnv[]', 'cpuAlwaysAllocated', 'computeDriver',
       'domains', 'domains[]', 'firewall', 'firewall.rules', 'firewall.rules[]', 'firewall.rules[].action', 'firewall.rules[].match',
       'firewall.rules[].ranges', 'firewall.rules[].ranges[]', 'firewall.rules[].countries', 'firewall.rules[].countries[]',
-      'firewall.otherwise', 'firewall.rateLimit',
+      'firewall.otherwise', 'firewall.rateLimit', 'cdn', 'cdn.cache', 'cdn.lifetime',
       // job
       'command', 'command[]', 'args', 'args[]', 'schedule', 'timeZone', 'maxRetries', 'taskTimeoutSeconds',
       // database
@@ -235,6 +235,7 @@ function fullyPopulatedSource(): EnvironmentRecordsSource {
             rules: [{ action: 'block', match: 'ip', ranges: ['198.51.100.0/24'], ...junk }, { action: 'allow', match: 'country', countries: ['RO'] }],
             otherwise: 'block', rateLimit: 600, ...junk,
           },
+          cdn: { cache: 'static', lifetime: 600, ...junk },
         },
         appliedSpec: { name: 'api', port: 8080, env, ...junk },
         adoption: {
@@ -378,6 +379,8 @@ describe('the records copy format', () => {
       9: 'ab9676f0c4812cd424492a9cdbdbe8b665c9b7d6b03d4091a7fa6a0aeb172afe',
       // A Service's firewall rules (`firewall`): its rules, what happens to everything else, and its rate limit.
       10: '625ce873ab2f52c74e12df5ce3c3c04c770dd7a6c7dae7afdcb91815061ec7bd',
+      // Caching on a Service's domains (`cdn`): what is cached, and how long a copy is kept.
+      11: 'ee0ef30a9081643b16e782c412e6539a2c3dfb319b551deaeba243cb25a17eed',
     };
     const digest = createHash('sha256').update(JSON.stringify({
       fields: environmentRecordsFieldPaths(), copy: [...ALLOWED_PATHS].sort(),

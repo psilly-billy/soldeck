@@ -103,6 +103,7 @@ export * from './database-engines';
 export * from './topics';
 export * from './alerts';
 export * from './service-firewall';
+export * from './service-cdn';
 export * from './cost-estimate';
 export * from './cost-confirmation';
 export * from './cloud-sql-tiers';

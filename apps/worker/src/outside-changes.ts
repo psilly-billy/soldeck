@@ -21,6 +21,7 @@ import { planNameMap, planResourceLabel, planResourceName } from './plan-names';
 import { grewByItself, plainSettingFor } from './plan-setting-changes';
 import { oneLine, settingValue } from '../../../packages/core/src/setting-change-words';
 import { firewallFromPolicyRules, firewallWords, serviceFirewall } from '../../../packages/core/src/service-firewall';
+import { cdnSummary, cdnWordsFromBackend, serviceCdn } from '../../../packages/core/src/service-cdn';
 import type { PlannedResource } from '../../../packages/core/src/managed-resources';
 
 type Value = unknown;
@@ -290,6 +291,9 @@ const SETTINGS: Record<string, Record<string, Setting>> = {
   },
   google_compute_backend_service: {
     security_policy: { label: 'the firewall rules it uses', plural: true },
+    // Caching on the service's domains (service-cdn.ts): turned on or off, or its policy edited, in the Cloud Console.
+    enable_cdn: { label: 'caching on its domains', format: onOff },
+    cdn_policy: { label: 'the caching settings', plural: true },
   },
   // Alerts (monitoring.tf): a policy turned off or edited in the Cloud Console is set back.
   google_monitoring_alert_policy: {
@@ -605,7 +609,8 @@ export function describeOutsideChanges(
  * Google that are the firewall of the service's last applied spec, or of an apply that did not finish
  * (`owned`), were set by Soldeck, not outside it: they are neither named as an outside change nor left
  * out of the preview's own "Firewall rules: A → B" line. Every other attribute of the policy is
- * compared as before.
+ * compared as before. A load balancer backend's caching (`enable_cdn`, `cdn_policy`) is taken out the
+ * same way, when Google has the caching of such a spec.
  */
 export function withoutOwnFirewallDrift<T extends TofuPlanView>(view: T, owned: readonly PlannedResource[]): T {
   const drift = (view as PlanViewWithDrift).resource_drift;
@@ -613,6 +618,14 @@ export function withoutOwnFirewallDrift<T extends TofuPlanView>(view: T, owned: 
   let changed = false;
   const next = drift.map(change => {
     const { before, after } = change.change;
+    if (change.type === 'google_compute_backend_service' && isObject(before) && isObject(after)) {
+      const live = cdnWordsFromBackend(after);
+      const own = owned.some(resource => resource.id === change.index && resource.resourceType === 'service'
+        && live === (serviceCdn(resource.spec) ? cdnSummary(serviceCdn(resource.spec)!) : null));
+      if (!own || live === cdnWordsFromBackend(before)) return change;
+      changed = true;
+      return { ...change, change: { ...change.change, after: { ...after, enable_cdn: before.enable_cdn, cdn_policy: before.cdn_policy } } };
+    }
     if (change.type !== 'google_compute_security_policy' || !isObject(before) || !isObject(after)) return change;
     const live = firewallFromPolicyRules(after.rule);
     const own = owned.some(resource => resource.id === change.index && resource.resourceType === 'service'

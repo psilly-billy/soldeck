@@ -858,9 +858,27 @@ resource "google_compute_backend_service" "lb" {
   load_balancing_scheme = "EXTERNAL_MANAGED"
   protocol              = "HTTPS"
   security_policy       = each.value.firewall == null ? null : google_compute_security_policy.firewall[each.key].self_link
+  enable_cdn            = each.value.cdn != null
 
   backend {
     group = google_compute_region_network_endpoint_group.lb[each.key].id
+  }
+
+  # Caching on the service's domains: the policy and why each value is what it is are in cdn.tf.
+  dynamic "cdn_policy" {
+    for_each = local.cdn_policies[each.key]
+    content {
+      cache_mode  = cdn_policy.value.cache_mode
+      default_ttl = cdn_policy.value.default_ttl
+      client_ttl  = cdn_policy.value.client_ttl
+      max_ttl     = cdn_policy.value.max_ttl
+
+      cache_key_policy {
+        include_host         = true
+        include_protocol     = true
+        include_query_string = true
+      }
+    }
   }
 }
 

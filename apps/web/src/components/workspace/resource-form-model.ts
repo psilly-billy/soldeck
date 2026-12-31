@@ -37,9 +37,16 @@ import { secretVariablesForRequest } from '@/components/secrets/secret-variables
 import {
   buildFirewallSpec,
   firewallFormProblem,
+  hasFirewallSettings,
   initialFirewallValues,
   type FirewallFormValues,
 } from '@/components/services/firewall-rules-model';
+import {
+  buildCdnSpec,
+  cdnFormProblem,
+  initialCdnValues,
+  type CdnFormValues,
+} from '@/components/services/cdn-model';
 
 /* ------------------------------------------------------------------ */
 /* Form values                                                         */
@@ -143,6 +150,8 @@ export interface FormValues extends JobBucketValues {
   dnsZone: string;
   /** Service only: Cloud Armor firewall rules on the service's domains (`firewall`). */
   firewall: FirewallFormValues;
+  /** Service only: Cloud CDN caching on the service's domains (`cdn`). */
+  cdn: CdnFormValues;
   /**
    * Service only: variables Soldeck sets to the service's own address (`ownUrlEnv`, set by a
    * Blueprint). Shown, never edited or sent: the server keeps them when a save leaves them out.
@@ -258,6 +267,7 @@ export function initialValues(resource?: WorkspaceResource, initialSpec?: Record
     domainsOnly: spec.domainsOnly === true,
     dnsZone: specText(spec.dnsZone) ?? '',
     firewall: initialFirewallValues(spec),
+    cdn: initialCdnValues(spec),
     ownUrlEnv: serviceOwnUrlEnv(spec),
     cpuAlwaysAllocated: spec.cpuAlwaysAllocated === true,
     variables: spec.variables && typeof spec.variables === 'object' && !Array.isArray(spec.variables)
@@ -321,8 +331,9 @@ export function buildSpec(kind: ResourceKind, values: FormValues): Record<string
     case 'service': {
       // Always sent, so clearing the last domain takes the service off the load balancer. Internal allows none.
       const domains = values.exposure === 'internal' ? [] : formDomains(values.domains);
-      // Always sent explicitly (object or null): leaving firewall out keeps the stored one on the server.
+      // Always sent explicitly (object or null): leaving firewall or cdn out keeps the stored setting on the server.
       const firewall = buildFirewallSpec(values.firewall, domains.length > 0);
+      const cdn = buildCdnSpec(values.cdn, { hasDomains: domains.length > 0, isPublic: values.exposure === 'public' });
       return {
         name, port: wholeNumber(values.port), cpuPreset, memoryPreset,
         ...(values.maxConcurrency !== '' ? { maxConcurrency: wholeNumber(values.maxConcurrency) } : {}),
@@ -342,6 +353,7 @@ export function buildSpec(kind: ResourceKind, values: FormValues): Record<string
         domainsOnly: domains.length > 0 && values.domainsOnly,
         ...(domains.length && values.dnsZone.trim() ? { dnsZone: values.dnsZone.trim() } : {}),
         firewall,
+        cdn,
         // Sent when on, so saving the form keeps it (an n8n Blueprint's service needs it); off is the default.
         ...(values.cpuAlwaysAllocated ? { cpuAlwaysAllocated: true } : {}),
       };
@@ -510,6 +522,12 @@ export function validate(kind: ResourceKind, values: FormValues, databaseContext
       const fwProblem = firewallFormProblem(values.firewall, domains.length > 0);
       if (fwProblem) return fwProblem;
     }
+    const cdnProblem = cdnFormProblem(values.cdn, {
+      hasDomains: values.exposure !== 'internal' && formDomains(values.domains).length > 0,
+      isPublic: values.exposure === 'public',
+      hasFirewall: values.exposure !== 'internal' && hasFirewallSettings(values.firewall),
+    });
+    if (cdnProblem) return cdnProblem;
   }
   if (kind === 'service' || kind === 'job') {
     const sizingProblem = cpuMemoryProblem(values.cpuPreset, values.memoryPreset);
