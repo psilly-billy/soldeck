@@ -1,4 +1,5 @@
-# Checks every pull request and every push to main or nightly: install, typecheck, the linter, the production
+# Checks every pull request and every push to main or nightly (except the move of nightly to main's
+# commit after a promotion, see the `gate` job): install, typecheck, the linter, the production
 # build and the whole test suite on Linux; the same (without the linter) on Windows, where most people
 # who run Soldeck run it; one walk through Soldeck in a real browser; a dependency audit; and the
 # OpenTofu modules (format, validate, their own tests). It needs no Google credentials and no secrets:
@@ -26,8 +27,34 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # After a promotion, `nightly` is moved to the commit `main` just got (docs/releasing.md). That
+  # commit's checks already ran for `main`, so running them again for `nightly` only adds a second
+  # result that can fail on its own. Every other push and every pull request is checked.
+  gate:
+    name: Decide whether to check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=true
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/nightly ]; then
+            main=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+            if [ "$main" = "$GITHUB_SHA" ]; then
+              echo "nightly was moved to the commit main already has ($GITHUB_SHA): its checks ran there."
+              run=false
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   check:
     name: Typecheck, build and test (Node ${{ matrix.node }})
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     # The Node.js lines package.json "engines" accepts.
@@ -140,6 +167,8 @@ jobs:
 
   windows:
     name: Typecheck, build and test on Windows (Node 24)
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     # A fixed image rather than windows-latest, so a new image cannot change the result unseen.
     runs-on: windows-2025
     # `pnpm test` keeps about 2,800 seconds of worker time busy in all; a 4-processor runner runs two
@@ -229,6 +258,8 @@ jobs:
 
   audit:
     name: Dependency audit
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -244,6 +275,8 @@ jobs:
 
   opentofu:
     name: OpenTofu modules
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
