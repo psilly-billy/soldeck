@@ -22,6 +22,7 @@ A **managed service** is a Cloud Run service Soldeck created. An **external serv
 | Give it a secret, a database or a bucket | [Configuration and bindings](#configuration-and-bindings) |
 | Stage, promote or roll back a revision | [Deploy history, traffic and rollback](#deploy-history-traffic-and-rollback) |
 | Use my own domain | [Custom domains](#custom-domains) |
+| Allow or block traffic by address or country, or limit requests | [Firewall rules](#firewall-rules) |
 | Read logs and metrics | [Logs and metrics](#logs-and-metrics) |
 | Edit or delete the service | [Edit or delete a service](#edit-or-delete-a-service) |
 | Keep old images from piling up | [Image cleanup](#image-cleanup) |
@@ -76,6 +77,7 @@ You choose these when you create or edit a managed service. In the Deploy flow, 
 | **Who can reach it** | **Internal**, **Authenticated** or **Public** (below). | **Authenticated** |
 | **External databases** | Up to 16 synced external Cloud SQL databases in the project. | None |
 | **Services that may call it** | Up to 20 other services Soldeck created in the same environment. Works for Internal, Authenticated and Public services; not offered with **Only answer on these domains**. | None |
+| **Firewall rules** | Optional, for services with at least one domain. Up to 10 ordered rules (each allowing or blocking 1 to 10 IPv4/IPv6 addresses or ranges, or 1 to 5 countries), **Everything else** (**Allow** or **Block**), and an optional request limit (`10` to `10,000` requests a minute per address). Enforced by Google Cloud Armor. See [Firewall rules](#firewall-rules). | None |
 | **Environment variables** | Up to 100 pairs. A name has letters, numbers and underscores and does not start with a number. `PORT` and names starting with `K_`, `CLOUD_RUN_`, `SOLDECK_` or `X_GOOGLE_` are reserved. A value is up to 32 KiB. All variables together are at most 512 KiB (a quote, backslash or line break counts as two bytes, another control character as six), so the request stays under the 1 MiB Soldeck takes. Keep a large value in a secret. | None |
 
 ### Access options (**Who can reach it**)
@@ -194,6 +196,30 @@ What you get:
 To remove a domain, delete its line under **Edit configuration** and approve the change. Soldeck deletes its certificate, its rule and, when it created one, its DNS record. A DNS record you created yourself stays: remove it where the DNS is hosted.
 
 If a certificate stays on **Waiting for DNS**, check that the domain's **A** record points at the address shown and that the domain has no **AAAA** record pointing somewhere else. **Needs attention** comes with the reason, for example CAA records that do not allow Google (`pki.goog`) to issue a certificate.
+
+### Firewall rules
+
+A service Soldeck created with at least one domain on the environment's load balancer can have firewall rules under **Edit configuration → Firewall rules**. Google Cloud Armor enforces them on the load balancer, with one security policy per service that has rules.
+
+What each setting does:
+
+- **Rules (up to 10, in order).** Rules are tried from top to bottom and the first rule that matches decides. Each rule chooses **Allow** or **Block** and matches either:
+  - **Addresses**: 1 to 10 IPv4 or IPv6 addresses or ranges, comma or line separated, for example `203.0.113.7` or `198.51.100.0/24` (CIDR notation, where `/24` is the size of the address block).
+  - **Countries**: 1 to 5 countries, searched and shown by name. Country matching uses Google's view of where an address is located; a visitor behind a VPN counts as where the VPN exits.
+- **Everything else.** What happens to a request that matches no rule above: **Allow** or **Block**. Choosing **Block** requires at least one **Allow** rule, so the service cannot be locked out completely.
+- **Limit requests per address (optional).** A whole number from `10` to `10,000` requests a minute per client address. It counts every request the rules let through. Visitors sharing one office address share that limit.
+
+What visitors see and how it behaves:
+
+- **403 and 429 answers.** A blocked request gets HTTP `403`. A client address over the per-minute request limit gets HTTP `429` until the minute ends.
+- **Applies only through your domains.** Requests sent straight to the service's `run.app` address do not pass through the load balancer and skip these rules. Unless **Only answer on these domains** is turned on, Soldeck shows a warning next to the section and on the service page. Turn on **Only answer on these domains** if you want the rules to cover every request from the internet.
+- **Removing the last domain clears the rules.** Because firewall rules live on the load balancer, a service with no domains cannot keep them. When you remove the last domain in the form, Soldeck clears the firewall rules and tells you so before you save.
+- **Propagation.** Changes to rules take effect within a few minutes after the change is applied, not at once.
+- **Service page summary.** **Settings → Domains on the load balancer** shows a read-only summary of the service's rules (with country names), the default action, any request limit, and the `run.app` warning when it applies.
+- **Limits.** Up to 10 rules per service, 10 addresses or ranges per address rule, 5 countries per country rule, and a request limit between `10` and `10,000` requests a minute. Available only for services Soldeck created with at least one domain (not Internal or adopted services; an AI agent cannot propose firewall rules).
+- **Permission and API.** Adding or changing firewall rules needs `compute.securityPolicies.create` (held by Owner, Editor and Compute Security Admin), and uses the Compute Engine API (`compute.googleapis.com`). Without that permission, the **Firewall rules** section is disabled and names the missing permission, except that existing firewall rules can still be removed.
+- **Cost.** Google charges for Standard Cloud Armor per security policy (about $5 a month), per rule (about $1 a month, including the default rule and, when **Everything else** is **Allow** with a request limit, the extra catch-all rule that applies the limit), and by use per million requests checked (about $0.75 per million), with no free allowance. Because each service with rules gets its own policy, each such service adds its own Cloud Armor charges on top of the load balancer. Soldeck includes the fixed policy and rule charges in the cost estimate.
+- **What is not offered.** Standard Cloud Armor only: no preset WAF (web application firewall) rule sets, no bot protection, no per-path rules, no preview mode, and no adaptive protection. Rules added or edited directly on the policy in the Google Cloud console are set back at Soldeck's next change, like any other outside change.
 
 ### Direct domain mapping
 

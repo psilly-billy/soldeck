@@ -6,6 +6,8 @@ import { StructuralRecoveryConflictError, serviceInvokers, serviceOwnUrlEnv } fr
 import { TOPIC_PLAN_LABELS, topicEnvFor, topicPublishers, topicPullers, topicPushTargets, topicVariableWords } from '../topics';
 import { environmentHasPrivateServiceCalls, PRIVATE_CALLS_PLAN_LABELS } from '../private-service-calls';
 import { ALERT_PLAN_LABELS, uptimeCheckTarget } from '../alerts';
+import { FIREWALL_PLAN_LABEL, firewallWords, serviceFirewall } from '../service-firewall';
+import { createSummaryLine, settingChangeLine } from '../setting-change-words';
 
 /**
  * The resources the real module makes something for: an alert only while its target is a resource of
@@ -29,6 +31,34 @@ function alertItems(list: readonly PlannedResource[]): Set<string> {
     if (resource.spec.condition === 'uptime') items.add(`${ALERT_PLAN_LABELS.uptimeCheck} ${resource.spec.name}`);
   }
   return items;
+}
+
+/** The firewall of each service with domains, in the words of the real preview, by service name (firewall.tf). */
+function firewallsOf(list: Iterable<PlannedResource>): Map<string, string> {
+  return new Map([...list].flatMap(resource => {
+    if (resource.resourceType !== 'service' || !resource.spec.domains?.length) return [];
+    const firewall = serviceFirewall(resource.spec);
+    return firewall ? [[resource.spec.name, firewallWords(firewall)] as const] : [];
+  }));
+}
+
+/** The lines of each firewall policy made, changed or deleted, as the real preview has them. */
+function firewallLines(before: Map<string, string>, after: Map<string, string>, diff: { toAdd: number; toChange: number; toDestroy: number }): string[] {
+  const lines: string[] = [];
+  for (const [service, words] of after) {
+    const was = before.get(service);
+    if (was === undefined) {
+      diff.toAdd++;
+      lines.push(`+ Create ${FIREWALL_PLAN_LABEL} ${service}`, createSummaryLine([['firewallRules', words]]));
+    } else if (was !== words) {
+      diff.toChange++;
+      lines.push(`~ Update ${FIREWALL_PLAN_LABEL} ${service}`, settingChangeLine('firewallRules', was, words));
+    }
+  }
+  for (const service of before.keys()) {
+    if (!after.has(service)) { diff.toDestroy++; lines.push(`- Delete ${FIREWALL_PLAN_LABEL} ${service}`); }
+  }
+  return lines;
 }
 
 export class FakeOpenTofuExecutionAdapter implements OpenTofuExecutionPort {
@@ -177,6 +207,7 @@ export class FakeOpenTofuExecutionAdapter implements OpenTofuExecutionPort {
     const alertItemsAfter = alertItems(made);
     for (const item of alertItemsAfter) if (!alertItemsBefore.has(item)) { diffSummary.toAdd++; lines.push(`+ Create ${item}`); }
     for (const item of alertItemsBefore) if (!alertItemsAfter.has(item)) { diffSummary.toDestroy++; lines.push(`- Delete ${item}`); }
+    lines.push(...firewallLines(firewallsOf(previous?.values() ?? []), firewallsOf(resources), diffSummary));
     this.saved.set(environment.changeId, structuredClone({ environment, resources }));
     lines.push(`Plan: ${diffSummary.toAdd} to add, ${diffSummary.toChange} to change, ${diffSummary.toDestroy} to destroy.`);
     // As the real preview (service-env.ts): a new Service's variables set to its own address.

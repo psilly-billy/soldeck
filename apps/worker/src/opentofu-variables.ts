@@ -1,7 +1,7 @@
 // The OpenTofu variables of an environment, built from its planned resources.
 import {
   alertThreshold, databasePort, databaseVersion, engineOfDatabaseVersion, iamServiceAccountUserName, storedSecretVariables,
-  type OpenTofuEnvironment, type PlannedResource,
+  type OpenTofuEnvironment, type PlannedResource, type ServiceFirewall,
 } from '@soldeck/core';
 import { keptEnvVariables } from './service-env';
 import { keptDatabaseFlagVariables, keptJobEnvVariables, keptLifecycleRuleVariables } from './outside-settings';
@@ -53,6 +53,17 @@ export function preserveDatabaseDiskGrowth(
       },
     };
   });
+}
+
+/** A service's firewall as the module's `firewall` takes it: rules in order, each with its addresses or countries. */
+function firewallVariable(firewall: ServiceFirewall) {
+  return {
+    rules: firewall.rules.map(rule => (rule.match === 'ip'
+      ? { action: rule.action, match: 'ip', ranges: [...rule.ranges] }
+      : { action: rule.action, match: 'country', countries: [...rule.countries] })),
+    otherwise: firewall.otherwise,
+    ...(firewall.rateLimit === undefined ? {} : { rate_limit: firewall.rateLimit }),
+  };
 }
 
 function externalWorkloadVariables(target: Target, resource: Extract<PlannedResource, { resourceType: 'service' | 'job' }>) {
@@ -155,6 +166,8 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
           ...(spec.domains?.length && spec.dnsZone ? { dns_zone: spec.dnsZone } : {}),
           // Only the load balancer reaches it. Left out when off, so every other Service plans exactly as before.
           ...(spec.domains?.length && spec.domainsOnly === true ? { domains_only: true } : {}),
+          // Its Cloud Armor policy (firewall.tf). Left out when none, so a Service without one plans exactly as before.
+          ...(spec.domains?.length && spec.firewall ? { firewall: firewallVariable(spec.firewall) } : {}),
         };
         break;
       case 'job':

@@ -62,8 +62,11 @@ const FIELDS: Record<Kind, Record<string, SettingName | readonly [SettingName, (
   alert: { target: 'alertWatches', condition: 'alertWatches', threshold: 'alertWatches', emails: 'alertEmails', path: 'uptimePath' },
 };
 
-/** Fields that are not settings (the name is on the plan line; the compute driver has one value). */
-const NOT_SETTINGS = new Set(['name', 'computeDriver', 'privateNetworking']);
+/**
+ * Fields that are not settings (the name is on the plan line; the compute driver has one value). A
+ * Service's firewall is a policy of its own in the preview (managed-resources.ts), never a Service setting.
+ */
+const NOT_SETTINGS = new Set(['name', 'computeDriver', 'privateNetworking', 'firewall']);
 
 /** The database flags a spec sets, by flag name, as the OpenTofu module writes them. */
 function databaseFlags(spec: Spec): Map<string, string> {

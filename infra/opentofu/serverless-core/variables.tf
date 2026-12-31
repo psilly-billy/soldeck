@@ -69,6 +69,22 @@ variable "services" {
     # load balancer, so the run.app address refuses requests from the internet. Needs a domain, and
     # no invokers: a caller is given the run.app address, which would refuse it.
     domains_only = optional(bool, false)
+    # Firewall rules of the service's domains: one Cloud Armor policy on its load balancer backend
+    # (firewall.tf). Rules are tried in order, the first that matches decides, and `otherwise` decides
+    # the rest. Each rule matches addresses or ranges (`match` "ip", `ranges`) or countries (`match`
+    # "country", `countries` as ISO 3166-1 alpha-2 codes). `rate_limit`: requests a minute one client
+    # address may make that the rules let through; the rest get 429 until the minute ends. Null: no
+    # firewall. Needs a domain.
+    firewall = optional(object({
+      rules = optional(list(object({
+        action    = string
+        match     = string
+        ranges    = optional(list(string), [])
+        countries = optional(list(string), [])
+      })), [])
+      otherwise  = string
+      rate_limit = optional(number)
+    }))
     # Names of other services of this Environment that may call this one. Each one's runtime
     # service account gets roles/run.invoker on this service only, and the address of this service
     # in SOLDECK_SERVICE_URL_<NAME>. With internal ingress each caller is also attached to the
@@ -125,6 +141,30 @@ variable "services" {
   validation {
     condition     = alltrue([for service in values(var.services) : !service.domains_only || length(service.invokers) == 0])
     error_message = "A service that answers only on its domains cannot have invokers: they call its run.app address, which would refuse them."
+  }
+
+  # The limits of packages/core/src/service-firewall.ts: Cloud Armor takes at most 10 ranges in one
+  # rule and 5 parts in one expression.
+  validation {
+    condition = alltrue([
+      for service in values(var.services) : service.firewall == null ? true : (
+        length(service.domains) > 0
+        && length(service.firewall.rules) <= 10
+        && contains(["allow", "block"], service.firewall.otherwise)
+        && (service.firewall.otherwise == "allow" || anytrue([for rule in service.firewall.rules : rule.action == "allow"]))
+        && (service.firewall.rate_limit == null || try(floor(service.firewall.rate_limit) == service.firewall.rate_limit && service.firewall.rate_limit >= 10 && service.firewall.rate_limit <= 10000, false))
+        && alltrue([
+          for rule in service.firewall.rules : contains(["allow", "block"], rule.action) && (
+            rule.match == "ip"
+            ? length(rule.ranges) >= 1 && length(rule.ranges) <= 10 && length(rule.countries) == 0
+            && alltrue([for range in rule.ranges : can(cidrhost(strcontains(range, "/") ? range : (strcontains(range, ":") ? "${range}/128" : "${range}/32"), 0))])
+            : rule.match == "country" && length(rule.countries) >= 1 && length(rule.countries) <= 5 && length(rule.ranges) == 0
+            && alltrue([for code in rule.countries : can(regex("^[A-Z]{2}$", code))])
+          )
+        ])
+      )
+    ])
+    error_message = "Firewall rules need a domain and at most 10 rules; each rule allows or blocks 1 to 10 addresses or ranges, or 1 to 5 two-letter country codes; something must be allowed; and the rate limit is a whole number from 10 to 10000 requests a minute."
   }
 
   validation {

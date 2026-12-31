@@ -45,6 +45,7 @@ const SUPPORTING_NOUNS: Record<string, string> = {
   google_compute_target_http_proxy: 'load balancer piece',
   google_compute_global_forwarding_rule: 'load balancer piece',
   google_compute_managed_ssl_certificate: 'HTTPS certificate',
+  google_compute_security_policy: 'firewall',
   google_dns_record_set: 'DNS record',
   google_dns_managed_zone: 'private DNS zone',
   google_pubsub_topic_iam_member: 'access grant',

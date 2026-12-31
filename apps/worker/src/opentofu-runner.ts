@@ -38,7 +38,7 @@ import {
   type StructuralRecoveryResult,
   type StructuralStateVersion,
 } from '@soldeck/core';
-import { changedSincePreview, describeOutsideChanges, describeUnfinishedChanges, type PlanViewWithDrift } from './outside-changes';
+import { changedSincePreview, describeOutsideChanges, describeUnfinishedChanges, withoutOwnFirewallDrift, type PlanViewWithDrift } from './outside-changes';
 import { planNameMap } from './plan-names';
 import { describeServiceChanges, keepOutsideServiceEnv, type LiveEnvVar } from './service-env';
 import {
@@ -329,7 +329,7 @@ export class GcpOpenTofuStructuralAdapter extends OpenTofuDestroyRunner implemen
       }
       resources = planned;
       const { stdout, view } = current;
-      const approved = current.parsed;
+      const approved = withoutOwnFirewallDrift(current.parsed, owned); // Rules a failed apply tried are not outside changes.
       // Named by what the user called them, also a resource this change deletes (last applied, or as OpenTofu has it).
       const named = [...resources, ...environment.appliedDatabaseWorkloads ?? []];
       // Variables by name, and the Service settings changed outside Soldeck: the Service sentences say

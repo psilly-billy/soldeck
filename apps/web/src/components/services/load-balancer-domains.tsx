@@ -17,6 +17,9 @@ import { useDetailRefresh } from '@/components/resource-detail/resource-detail-l
 import { ConsoleLink, InlineAlert, Panel, StatusPill } from '@/components/workspace/primitives';
 import type { Tone } from '@/components/workspace/model';
 import { ApiError, errorMessage, fetchJson, isAbortError } from '@/lib/api';
+import { serviceFirewall } from '../../../../../packages/core/src/service-firewall';
+import { sameFirewall } from './firewall-rules-model';
+import { ServiceFirewallSummary } from './firewall-rules-summary';
 
 const POLL_MS = 15_000;
 
@@ -39,7 +42,17 @@ function isResponse(value: unknown): value is ServiceLoadBalancerResponse {
       && typeof (item as { certificate?: unknown }).certificate === 'string');
 }
 
-export function LoadBalancerDomainsPanel({ resourceId, disconnected }: { resourceId: string; disconnected: boolean }) {
+export function LoadBalancerDomainsPanel({
+  resourceId,
+  disconnected,
+  managedSpec,
+  appliedSpec,
+}: {
+  resourceId: string;
+  disconnected: boolean;
+  managedSpec?: Record<string, unknown> | null;
+  appliedSpec?: Record<string, unknown> | null;
+}) {
   const { refreshKey } = useDetailRefresh();
   const [data, setData] = useState<ServiceLoadBalancerResponse | null>(null);
   const [error, setError] = useState('');
@@ -91,6 +104,20 @@ export function LoadBalancerDomainsPanel({ resourceId, disconnected }: { resourc
   }
 
   const none = data !== null && data.domains.length === 0 && data.waitingForChange.length === 0;
+  const savedFirewall = serviceFirewall(managedSpec);
+  const liveFirewall = serviceFirewall(appliedSpec);
+  const apiFirewall = serviceFirewall(data);
+  const shownFirewall = appliedSpec !== undefined
+    ? (liveFirewall ?? savedFirewall)
+    : (savedFirewall ?? apiFirewall);
+  const firewallPendingNote = appliedSpec !== undefined && !sameFirewall(liveFirewall, savedFirewall)
+    ? !liveFirewall && savedFirewall
+      ? 'Saved on this service and not applied yet. Approve and apply the change in the environment to put these rules in place.'
+      : liveFirewall && !savedFirewall
+        ? 'Removal is saved on this service and waiting for the change to be applied.'
+        : 'Updated firewall rules are saved on this service and waiting for the change to be applied.'
+    : null;
+  const domainsOnly = data?.domainsOnly ?? ((appliedSpec ?? managedSpec)?.domainsOnly === true);
   return (
     <Panel className="grid gap-4 p-5" data-testid="load-balancer-domains">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -172,6 +199,14 @@ export function LoadBalancerDomainsPanel({ resourceId, disconnected }: { resourc
           </ul>
           <p className="text-[11px] text-muted-foreground">Read from Google Cloud <RelativeTime value={data.observedAt} />.</p>
         </>
+      )}
+
+      {shownFirewall && (
+        <ServiceFirewallSummary
+          firewall={shownFirewall}
+          domainsOnly={domainsOnly}
+          pendingNote={firewallPendingNote}
+        />
       )}
     </Panel>
   );

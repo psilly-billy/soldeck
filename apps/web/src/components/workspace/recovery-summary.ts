@@ -46,6 +46,7 @@ const TYPE_LABELS: Record<string, string> = {
   google_service_networking_connection: 'Private service connection',
   google_compute_region_network_endpoint_group: 'Load balancer endpoint',
   google_compute_backend_service: 'Load balancer backend',
+  google_compute_security_policy: 'Firewall rules',
   google_compute_managed_ssl_certificate: 'HTTPS certificate',
   google_compute_url_map: 'Load balancer routing',
   google_compute_target_https_proxy: 'Load balancer HTTPS proxy',

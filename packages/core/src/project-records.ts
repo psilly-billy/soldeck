@@ -8,6 +8,7 @@ import type { AdoptionDependency, AdoptionLimitation, ServiceAdoptionSummary, Se
 import type { StateBucketSource } from './state-location';
 import type { TopicPushTarget, TopicSpec } from './topics';
 import type { AlertSpec } from './alerts';
+import type { ServiceFirewall } from './service-firewall';
 
 /*
  * The records copy: one JSON object per environment, `soldeck/<org>/<env>/records.json`, in the
@@ -36,7 +37,7 @@ export const ENVIRONMENT_RECORDS_FORMAT = 'soldeck-environment-records';
  * of each version are pinned in tests/records-copy.test.ts, so a new field does not pass the
  * tests until this number is raised with it.
  */
-export const ENVIRONMENT_RECORDS_FORMAT_VERSION = 9;
+export const ENVIRONMENT_RECORDS_FORMAT_VERSION = 10;
 
 /** `soldeck/<org>/<env>/records.json` in the environment's state bucket. */
 export function environmentRecordsKey(scope: { organizationId: string; environmentId: string }): string {
@@ -193,12 +194,18 @@ type ShapeOf<T> = { [K in keyof Required<T>]: Shape };
 
 const ENV_VAR_SHAPE: ShapeOf<WorkloadEnvVar> = { name: 'string', value: 'string' };
 
+/** A firewall rule: `ranges` for an address rule, `countries` for a country rule (service-firewall.ts). */
+const FIREWALL_RULE_SHAPE: Record<string, Shape> = { action: 'string', match: 'string', ranges: 'strings', countries: 'strings' };
+const FIREWALL_SHAPE: ShapeOf<ServiceFirewall> = {
+  rules: { array: { object: FIREWALL_RULE_SHAPE } }, otherwise: 'string', rateLimit: 'number',
+};
+
 const SERVICE_SPEC_SHAPE: ShapeOf<ServiceSpec> = {
   externalDatabaseIds: 'strings', name: 'string', port: 'number', cpuPreset: 'string', memoryPreset: 'string',
   maxConcurrency: 'number', requestTimeoutSeconds: 'number', minInstances: 'number', maxInstances: 'number',
   ingress: 'string', allowUnauthenticated: 'boolean', env: { array: { object: ENV_VAR_SHAPE } }, invokers: 'strings',
   ownUrlEnv: 'strings', cpuAlwaysAllocated: 'boolean', domains: 'strings', dnsZone: 'string', domainsOnly: 'boolean',
-  computeDriver: 'string',
+  firewall: { object: FIREWALL_SHAPE }, computeDriver: 'string',
 };
 
 const JOB_SPEC_SHAPE: ShapeOf<JobSpec> = {

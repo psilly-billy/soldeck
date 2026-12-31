@@ -22,6 +22,7 @@ import {
   oneLine, settingChangeLine, settingValue, SETTING_LINE_INDENT, SETTING_WORDS, type SettingName, type SettingWords,
 } from '../../../packages/core/src/setting-change-words';
 import { topicVariableWords } from '../../../packages/core/src/topics';
+import { firewallFromPolicyRules, firewallWords } from '../../../packages/core/src/service-firewall';
 
 type Value = unknown;
 type Block = Record<string, Value>;
@@ -113,6 +114,11 @@ const names = (value: Value) => listOf(value).map(item => String(item).slice(Str
 /** A workload's volumes other than its Cloud SQL connections. */
 const otherVolumes = (volumes: Value) => listOf(volumes).filter(volume =>
   !(isObject(volume) && listOf(volume.cloud_sql_instance).length > 0));
+/** A Cloud Armor policy's rules as the form words them; rules the module does not make read as set. */
+const firewallRules = (rules: Value) => {
+  const firewall = firewallFromPolicyRules(rules);
+  return firewall ? firewallWords(firewall) : isEmpty(rules) ? null : 'set outside Soldeck';
+};
 
 const workload = (prefix: string): Record<string, Field> => ({
   [`${prefix}.containers.resources.limits.memory`]: 'memory',
@@ -227,7 +233,8 @@ export const FIELDS: Record<string, Record<string, Field>> = {
     network: 'network', service: 'name', reserved_peering_ranges: ['reservedRanges', names],
   },
   google_compute_region_network_endpoint_group: { name: 'name', description: 'description', region: 'region' },
-  google_compute_backend_service: { name: 'name', description: 'description' },
+  google_compute_backend_service: { name: 'name', description: 'description', security_policy: ['firewallAttached', presence] },
+  google_compute_security_policy: { name: 'name', description: 'description', rule: ['firewallRules', firewallRules] },
   google_compute_managed_ssl_certificate: { name: 'name', description: 'description', 'managed.domains': 'domains' },
   google_compute_url_map: { name: 'name', description: 'description' },
   google_compute_target_https_proxy: { name: 'name', description: 'description' },
@@ -402,6 +409,7 @@ const CREATE_SUMMARY: Record<string, string[]> = {
   google_compute_subnetwork: ['ip_cidr_range'],
   google_compute_global_address: ['prefix_length'],
   google_compute_managed_ssl_certificate: ['managed.domains'],
+  google_compute_security_policy: ['rule'],
   google_dns_record_set: ['managed_zone'],
   google_dns_managed_zone: ['visibility'],
   google_pubsub_subscription: ['push_config.push_endpoint'],
@@ -492,6 +500,8 @@ const outside = (walk: Walk, path: string) => walk.drifted.some(other => within(
 function walkChange(walk: Walk, before: Value, after: Value, unknown: Value, masks: [Value, Value], path: string) {
   if (path && ignored(walk.type, path)) return;
   const field = path ? fieldOf(walk.type, path) : null;
+  // A firewall policy the same change makes has no link yet; the backend gets it attached all the same.
+  if (field?.setting === 'firewallAttached' && unknown === true) return walkChange(walk, before, 'attached', undefined, masks, path);
   const unknownHere = unknown === true;
   if (field) {
     if (outside(walk, path)) return;
