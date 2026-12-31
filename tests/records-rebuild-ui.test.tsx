@@ -68,7 +68,7 @@ describe('Records from another install', () => {
     expect(production.textContent).toContain('was not seen running in the last 24 hours');
     expect(production.textContent).toContain('still labelled with its id');
     expect(staging.textContent).toContain('was seen running at');
-    expect(staging.textContent).toContain('holds the OpenTofu lock');
+    expect(staging.textContent).toContain('is currently changing this environment');
     expect(staging.textContent).toContain('may still be running');
     // Copies of other projects in a shared bucket are counted, never named.
     expect(document.body.textContent).toContain('2 records copies in these buckets belong to other projects and are not listed.');

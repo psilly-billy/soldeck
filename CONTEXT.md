@@ -24,6 +24,14 @@ Soldeck is a control panel for one person on their own computer. It runs locally
 | Existing in GCP | external resource (`origin: 'external'`) |
 | Needs your decision (a change), Needs recovery (other work) | `recovery_required` |
 | Awaiting approval | `awaiting_confirmation` |
+| Topic | `topic` (`managed_resources` kind `'topic'`) |
+| Alert, Uptime check | `alert` (`managed_resources` kind `'alert'`, condition `'uptime_check'` and others) |
+| Domains (on the load balancer), Only answer on these domains | `domains`, `domainsOnly`, `dnsZone` on `ServiceSpec` |
+| Firewall rules | `firewall` on `ServiceSpec` (Cloud Armor security policy) |
+| Caching | `cdn` on `ServiceSpec` (Cloud CDN backend bucket/service policy) |
+| Services that may call it | `invokers` on `ServiceSpec` |
+| Budget alert | `budget-alerts.ts` (Cloud Billing Budget for one project) |
+| AI agent proposal | `agent_proposals` |
 
 ## Language
 
@@ -141,7 +149,7 @@ A finite, runnable task run on demand or on a schedule in an Environment (such a
 _Avoid_: Task, worker, cron, script
 
 **Database**:
-A managed PostgreSQL instance (Cloud SQL) attached to an Environment.
+A managed PostgreSQL or MySQL instance (Cloud SQL) attached to an Environment.
 _Avoid_: DB, datastore
 
 **Secret**:
@@ -151,6 +159,46 @@ _Avoid_: Credential, config key; "environment variable" (a plain environment var
 **Bucket**:
 A Cloud Storage bucket in an Environment.
 _Avoid_: Blob store, storage drive
+
+**Topic**:
+A managed Google Cloud Pub/Sub topic in an Environment, with chosen publishers and push or pull subscriptions for services and jobs in that environment.
+_In code_: `topic` (`managed_resources` kind `'topic'`, `TopicSpec`)
+_Avoid_: Queue, message broker, event bus
+
+**Alert**:
+A managed Cloud Monitoring alert in an Environment that watches one service, job or database and emails 1 to 5 addresses when its condition fires. An **Uptime check** is one kind of service alert that probes the service's address from Google's checkers every minute.
+_In code_: `alert` (`managed_resources` kind `'alert'`, `AlertSpec`, condition `'uptime_check'`)
+_Avoid_: Alarm, monitor, ping, watchdog
+
+**Domains on the load balancer**:
+Custom domains set on a service, served over HTTPS by the environment's shared global Application Load Balancer with one Google-managed certificate per domain. Ticking **Only answer on these domains** closes the service's `run.app` address to requests from the internet.
+_In code_: `domains`, `domainsOnly`, `dnsZone` on `ServiceSpec`
+_Avoid_: Ingress rule, virtual host, proxy
+
+**Firewall rules**:
+Ordered **Allow** and **Block** rules (by IP address/range or country) plus an optional per-address rate limit set on a service's domains and enforced by Google Cloud Armor.
+_In code_: `firewall` on `ServiceSpec` (`ServiceFirewallSpec`)
+_Avoid_: WAF, security policy (in screen text), ACL
+
+**Caching**:
+Google Cloud CDN caching set on a **Public** service's domains, in one of two modes (**Files, and what the service marks** or **Only what the service marks**), with **Clear the cache** to drop cached copies.
+_In code_: `cdn` on `ServiceSpec` (`ServiceCdnSpec`), cache invalidation operation
+_Avoid_: Edge cache, CDN policy (in screen text)
+
+**Services that may call it**:
+Other services in the same environment allowed to call a service. For an **Internal** service, Soldeck connects each caller to the environment's private network and creates a private Cloud DNS zone for `run.app` so those calls stay inside Google's network.
+_In code_: `invokers` on `ServiceSpec`
+_Avoid_: IAM invoker binding, VPC egress (in screen text)
+
+**Budget alert**:
+A monthly Cloud Billing budget alert for a single project, created, edited and deleted from **Cost & Billing → Configured budgets**. Alerts only send emails and never cap or stop spending.
+_In code_: `packages/core/src/budget-alerts.ts`, `budget_alert_*` audit actions
+_Avoid_: Spend cap, billing limit
+
+**AI agent proposal**:
+An inert proposal card left by a connected local AI agent (a new service, new settings or a new image for a service, deleting a service, or turning on a Google Cloud API). Nothing changes until the user opens it (**Use this proposal**) and confirms the usual form or dialog themselves.
+_In code_: `agent_proposals`
+_Avoid_: Autonomous change, agent action, bot PR
 
 **Schedule**:
 A Cloud Scheduler job found in a project that Soldeck did not create. It is always an External Resource: Soldeck lists it and can delete it, and never creates or changes one. The schedule of a Job is part of that Job, not a Schedule.

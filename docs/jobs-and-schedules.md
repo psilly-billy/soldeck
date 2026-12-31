@@ -77,7 +77,7 @@ To remove the schedule, clear **Schedule**; Soldeck asks you to tick a box under
 ## Edit or delete a job
 
 - **Edit**: open **Settings → Edit configuration** on a managed job, or use the menu in **Resources** (needs `run.jobs.update`). Saving prepares a change preview. On a Protected environment, or one that reviews changes, it waits for your approval on **Activity** (see [Safety and permissions](safety-and-permissions.md)). External jobs are read-only.
-- **Delete**: open **Settings** and choose **Delete job…**, or use the menu (needs `run.jobs.delete`). Soldeck deletes the job, its execution history and its schedule. On a Protected environment, or one that reviews changes, it waits for your approval on **Activity**. For an external job, use **Delete job…** under **Delete job from Google Cloud** (see [Existing resources](existing-resources.md)).
+- **Delete**: open **Settings** and choose **Delete job…**, or use the menu (needs `run.jobs.delete`). Soldeck deletes the job, its execution history and its schedule, and removes it from any secrets, databases, buckets, topics and alerts it was attached to so a new job with the same name gets nothing until you attach it again. On a Protected environment, or one that reviews changes, it waits for your approval on **Activity**. For an external job, use **Delete job…** under **Delete job from Google Cloud** (see [Existing resources](existing-resources.md)).
 
 ## Reference
 
@@ -97,13 +97,13 @@ To remove the schedule, clear **Schedule**; Soldeck asks you to tick a box under
 | **Environment variables** | Up to 100 pairs (**Add variable**). Names up to 255 characters, starting with a letter or underscore; values up to 32 KiB. `PORT`, `K_*`, `CLOUD_RUN_*`, `SOLDECK_*` and `X_GOOGLE_*` are reserved. All together at most 512 KiB (a quote, backslash or line break counts as two bytes, another control character as six). Keep a large value in a secret. | None |
 | **External databases** | Up to 16 synced external Cloud SQL databases. | None |
 
-Plain variables are visible to anyone who can read the job's configuration, and are stored in Soldeck's records bucket. For passwords and keys, bind a secret (see [Secrets](secrets.md)). To bind databases, secrets and buckets, open those resources' forms.
+Plain variables are visible to anyone who can read the job's configuration, and are stored in Soldeck's records bucket. For passwords and keys, bind a secret (see [Secrets](secrets.md)). To bind databases, secrets and buckets, open those resources' forms. Deleting a job also removes it from the secrets, databases and buckets it was attached to, so a new job with the same name gets nothing.
 
 ### The job page
 
 | Tab | What it holds |
 |---|---|
-| **Overview** | **Live job configuration**: task count, parallelism, retries, timeout, service account, containers (image, variable names, secret references) and secret volumes. |
+| **Overview** | **Live job configuration**: task count, parallelism, retries, timeout, service account, containers (image, variable names, secret references), secret volumes, and **Alerts** (managed jobs). |
 | **Executions** | **Execution history** (25 per page, **Load more executions**) and **Execution logs**. Jobs have no separate Logs & Metrics tab. |
 | **Schedule** | **Cloud Scheduler triggers** for this job, with cron expression, time zone, state, and **Pause** / **Resume**. |
 | **Settings** | **Edit configuration**, **Container image** (**Deploy image**) and **Delete job…**. |

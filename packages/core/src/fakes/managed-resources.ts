@@ -8,6 +8,7 @@ import { environmentHasPrivateServiceCalls, PRIVATE_CALLS_PLAN_LABELS } from '..
 import { ALERT_PLAN_LABELS, uptimeCheckTarget } from '../alerts';
 import { FIREWALL_PLAN_LABEL, firewallWords, serviceFirewall } from '../service-firewall';
 import { createSummaryLine, settingChangeLine } from '../setting-change-words';
+import { cdnSummary, serviceCdn } from '../service-cdn';
 
 /**
  * The resources the real module makes something for: an alert only while its target is a resource of
@@ -57,6 +58,27 @@ function firewallLines(before: Map<string, string>, after: Map<string, string>, 
   }
   for (const service of before.keys()) {
     if (!after.has(service)) { diff.toDestroy++; lines.push(`- Delete ${FIREWALL_PLAN_LABEL} ${service}`); }
+  }
+  return lines;
+}
+
+/**
+ * The caching line of each load balancer backend kept by the change, as the real preview has it
+ * (`cdn` of the backend, plan-setting-changes.ts). A backend made or deleted with its first or last
+ * domain is not named here, as the fake names no other part of the load balancer.
+ */
+function cdnLines(before: Iterable<PlannedResource>, after: Iterable<PlannedResource>, diff: { toChange: number }): string[] {
+  const backends = (list: Iterable<PlannedResource>) => new Map([...list].flatMap(resource =>
+    resource.resourceType === 'service' && resource.spec.domains?.length
+      ? [[resource.spec.name, serviceCdn(resource.spec)] as const] : []));
+  const was = backends(before);
+  const lines: string[] = [];
+  for (const [service, cdn] of backends(after)) {
+    if (!was.has(service)) continue;
+    const line = settingChangeLine('cdn', was.get(service) ? cdnSummary(was.get(service)!) : null, cdn ? cdnSummary(cdn) : null);
+    if (!line) continue;
+    diff.toChange++;
+    lines.push(`~ Update Load balancer backend for Service ${service}`, line);
   }
   return lines;
 }
@@ -208,6 +230,7 @@ export class FakeOpenTofuExecutionAdapter implements OpenTofuExecutionPort {
     for (const item of alertItemsAfter) if (!alertItemsBefore.has(item)) { diffSummary.toAdd++; lines.push(`+ Create ${item}`); }
     for (const item of alertItemsBefore) if (!alertItemsAfter.has(item)) { diffSummary.toDestroy++; lines.push(`- Delete ${item}`); }
     lines.push(...firewallLines(firewallsOf(previous?.values() ?? []), firewallsOf(resources), diffSummary));
+    lines.push(...cdnLines(previous?.values() ?? [], resources, diffSummary));
     this.saved.set(environment.changeId, structuredClone({ environment, resources }));
     lines.push(`Plan: ${diffSummary.toAdd} to add, ${diffSummary.toChange} to change, ${diffSummary.toDestroy} to destroy.`);
     // As the real preview (service-env.ts): a new Service's variables set to its own address.

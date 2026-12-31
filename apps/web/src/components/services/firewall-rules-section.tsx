@@ -154,6 +154,7 @@ export function FirewallRulesSection({
   hadFirewall,
   clearedNotice,
   deniedReason,
+  cdnConflictReason = null,
   disabled,
   onChange,
 }: {
@@ -170,6 +171,8 @@ export function FirewallRulesSection({
   clearedNotice: boolean;
   /** Why the account may not create or change firewall rules (`firewallGate`), or null. */
   deniedReason: string | null;
+  /** Why firewall rules cannot be combined with caching right now, or null. */
+  cdnConflictReason?: string | null;
   disabled?: boolean;
   onChange: (next: FirewallFormValues) => void;
 }) {
@@ -179,7 +182,8 @@ export function FirewallRulesSection({
 
   const hasSettings = hasFirewallSettings(values);
   const permissionBlocked = deniedReason !== null;
-  const controlsDisabled = Boolean(disabled) || !hasDomains || permissionBlocked;
+  const cdnBlocked = cdnConflictReason !== null;
+  const controlsDisabled = Boolean(disabled) || !hasDomains || permissionBlocked || cdnBlocked;
   const otherwiseProblem = hasDomains ? firewallOtherwiseProblem(values) : null;
   const rateLimitProblem = hasDomains ? firewallRateLimitProblem(values.rateLimit) : null;
 
@@ -226,7 +230,7 @@ export function FirewallRulesSection({
             Firewall rules
             <span className="font-normal text-muted-foreground">(optional)</span>
           </h3>
-          {permissionBlocked && hadFirewall && hasSettings && (
+          {(permissionBlocked || cdnBlocked) && (hadFirewall || cdnBlocked) && hasSettings && (
             <Button
               type="button"
               size="xs"
@@ -261,6 +265,12 @@ export function FirewallRulesSection({
         <p className="text-xs leading-relaxed text-muted-foreground" data-testid="firewall-denied">
           {deniedReason}
           {hadFirewall && hasSettings ? ' You can still remove the existing firewall rules.' : ''}
+        </p>
+      )}
+
+      {cdnBlocked && (
+        <p className="text-xs leading-relaxed text-muted-foreground" data-testid="firewall-cdn-conflict">
+          {cdnConflictReason}
         </p>
       )}
 

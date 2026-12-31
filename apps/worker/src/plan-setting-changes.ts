@@ -23,6 +23,7 @@ import {
 } from '../../../packages/core/src/setting-change-words';
 import { topicVariableWords } from '../../../packages/core/src/topics';
 import { firewallFromPolicyRules, firewallWords } from '../../../packages/core/src/service-firewall';
+import { cdnWordsFromBackend } from '../../../packages/core/src/service-cdn';
 
 type Value = unknown;
 type Block = Record<string, Value>;
@@ -714,6 +715,21 @@ function lifecycleLines(change: PlanResourceChange, drift?: PlanResourceChange):
   return lifecycleRuleLines(added, removed);
 }
 
+/** A load balancer backend's caching (service-cdn.ts): whether it is on, and how Google caches. */
+const CDN_PATHS = ['enable_cdn', 'cdn_policy'];
+
+/**
+ * "  Caching on its domains: off → files and what the service marks, kept 1 hour". Read from the
+ * values the module sets, which the plan knows before the apply. Caching changed outside Soldeck is
+ * named by the outside-change sentence, so it is not listed twice.
+ */
+function cdnLine(change: PlanResourceChange, drift?: PlanResourceChange): string {
+  const was = cdnWordsFromBackend(change.change.before);
+  const now = cdnWordsFromBackend(change.change.after);
+  if (drift && cdnWordsFromBackend(drift.change.before) !== cdnWordsFromBackend(drift.change.after)) return '';
+  return settingChangeLine('cdn', was, now);
+}
+
 /** Plain words for why OpenTofu replaces a resource, from the plan's `action_reason` and `replace_paths`. */
 function replaceReason(change: PlanResourceChange): string {
   if (change.action_reason === 'replace_because_tainted') {
@@ -757,6 +773,9 @@ export function describePlannedSettings(change: PlanResourceChange, drift?: Plan
     covered: (service.covered ?? []).filter(entry => !within(entry.path, 'template.containers.env')), replaced,
   };
   const special = new Set<string>([...LABEL_PATHS, 'settings.database_flags', 'lifecycle_rule']);
+  const backend = change.type === 'google_compute_backend_service';
+  // A backend's caching is two attributes read as one setting, in the words of the form.
+  if (backend) CDN_PATHS.forEach(path => special.add(path));
   const envPath = ENV_PATHS[change.type];
   if (envPath) special.add(envPath);
   const { before, after } = change.change;
@@ -786,6 +805,11 @@ export function describePlannedSettings(change: PlanResourceChange, drift?: Plan
   };
   if (change.type === 'google_sql_database_instance') lines.push(...counted('settings.database_flags', flagLines(change, drift)));
   if (change.type === 'google_storage_bucket') lines.push(...counted('lifecycle_rule', lifecycleLines(change, drift)));
+  if (backend) {
+    const line = cdnLine(change, drift);
+    lines.push(line);
+    for (const path of CDN_PATHS) counted(path, [line]);
+  }
   for (const path of LABEL_PATHS) lines.push(...labelLines(change, path, drift));
   const named = lines.filter(Boolean);
   const result = [...named, otherSettingsLine(walk.other.size, named.length > 0)];
@@ -828,12 +852,16 @@ function createLines(change: PlanResourceChange): string[] {
     if (field.setting === 'rangeSize' && pick(after, 'address_type') !== 'INTERNAL') return [];
     // Only a domain's record sits in the person's zone; the run.app records are in Soldeck's own zone, named by their label.
     if (field.setting === 'dnsZone' && change.name !== 'lb') return [];
+    // A job saved without a task timeout gets Google's default, which is not a value the person is still owed.
+    if (field.setting === 'taskTimeout' && maskAt(unknown, path) === true) return [];
     const value = field.read(pick(after, path));
     // CPU allocation is named only when it is not Cloud Run's default (CPU only while handling requests).
     if (field.setting === 'cpuAllocation' && value !== false) return [];
     return [[field.setting, value, { unknown: maskAt(unknown, path) === true }] as const];
   });
-  const line = createSummaryLine(settings);
+  // A backend made with caching on says so; off is the default and goes unsaid.
+  const cdn = change.type === 'google_compute_backend_service' ? cdnWordsFromBackend(after) : null;
+  const line = createSummaryLine(cdn ? [...settings, ['cdn', cdn] as const] : settings);
   return line ? [line] : [];
 }
 

@@ -57,7 +57,7 @@ export interface ServiceLoadBalancerResponse extends LoadBalancerObservation {
   consoleUrl: string;
 }
 
-const errorStatuses = { not_found: 404, forbidden: 403, provider_failure: 502, unavailable: 503 } as const;
+const errorStatuses = { not_found: 404, forbidden: 403, conflict: 409, rate_limited: 429, provider_failure: 502, unavailable: 503 } as const;
 export type LoadBalancerErrorCode = keyof typeof errorStatuses;
 
 export class LoadBalancerError extends Error {

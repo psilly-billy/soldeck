@@ -14,7 +14,7 @@ import {
   type EnvironmentRecordsSource,
 } from '../packages/core/src/project-records';
 import {
-  REBUILD_APPLICATION_OTHER_ORGANIZATION_REFUSAL, REBUILD_AUDIT_ACTIONS, REBUILD_COPY_CHANGED_REFUSAL,
+  compareStateWithRecords, REBUILD_APPLICATION_OTHER_ORGANIZATION_REFUSAL, REBUILD_AUDIT_ACTIONS, REBUILD_COPY_CHANGED_REFUSAL,
   REBUILD_ENVIRONMENT_EXISTS_REFUSAL, REBUILD_INCOMPLETE_LIST_REFUSAL, REBUILD_NO_STATE_REFUSAL, REBUILD_ORGANIZATION_REFUSAL,
   REBUILD_READ_FAILED_REFUSAL, REBUILD_STATE_CHANGED_CONFIRMATION, REBUILD_STATE_CHANGED_REFUSAL, rebuildNewerElsewhereRefusal,
   firstChangeReviewNote, rebuildProjectRefusal, rebuildRegionRefusal, rebuildStateBucketRefusal, rebuildUnknownResourcesRefusal,
@@ -831,5 +831,87 @@ describe('what the copy carries besides the specs', () => {
       FROM service_traffic_controls WHERE organization_id = $1 AND project_id = $2 AND region = 'us-central1' AND native_name = 'web'`,
     [org, target.projectId]);
     expect(control).toEqual({ paused: true, reason: 'rollout_recovery' });
+  });
+});
+
+describe('compareStateWithRecords for load balancer parts, firewall policies and private DNS zones', () => {
+  test('refuses a stale copy that lacks applied load balancer parts, firewall policy or private DNS zone, and accepts one that has them', () => {
+    const source = recordsSource('acme-lb-fw-dns');
+    const [web] = source.resources;
+    const apiId = randomUUID();
+    const apiSpec = { name: 'api', port: 8080, cpuPreset: '1', memoryPreset: '512Mi', minInstances: 0, maxInstances: 2, ingress: 'private', invokers: ['web'] };
+    const lbState = JSON.stringify({
+      version: 4,
+      resources: [
+        { mode: 'managed', type: 'google_cloud_run_v2_service', name: 'services', instances: [
+          { index_key: web.id, attributes: { name: 'web' } },
+          { index_key: apiId, attributes: { name: 'api' } },
+        ] },
+        { mode: 'managed', type: 'google_compute_global_address', name: 'lb', instances: [{ index_key: 0, attributes: { name: 'prod-lb' } }] },
+        { mode: 'managed', type: 'google_compute_region_network_endpoint_group', name: 'lb', instances: [{ index_key: web.id, attributes: { name: 'sdl-web' } }] },
+        { mode: 'managed', type: 'google_compute_backend_service', name: 'lb', instances: [{ index_key: web.id, attributes: { name: 'sdl-web' } }] },
+        { mode: 'managed', type: 'google_compute_managed_ssl_certificate', name: 'lb', instances: [{ index_key: 'app.example.com', attributes: { name: 'sdc-app' } }] },
+        { mode: 'managed', type: 'google_compute_url_map', name: 'lb', instances: [{ index_key: 0, attributes: { name: 'prod-lb' } }] },
+        { mode: 'managed', type: 'google_compute_target_https_proxy', name: 'lb', instances: [{ index_key: 0, attributes: { name: 'prod-lb' } }] },
+        { mode: 'managed', type: 'google_compute_global_forwarding_rule', name: 'lb_https', instances: [{ index_key: 0, attributes: { name: 'prod-lb-https' } }] },
+        { mode: 'managed', type: 'google_compute_url_map', name: 'lb_redirect', instances: [{ index_key: 0, attributes: { name: 'prod-lb-redirect' } }] },
+        { mode: 'managed', type: 'google_compute_target_http_proxy', name: 'lb_redirect', instances: [{ index_key: 0, attributes: { name: 'prod-lb-redirect' } }] },
+        { mode: 'managed', type: 'google_compute_global_forwarding_rule', name: 'lb_http', instances: [{ index_key: 0, attributes: { name: 'prod-lb-http' } }] },
+        { mode: 'managed', type: 'google_dns_record_set', name: 'lb', instances: [{ index_key: 'app.example.com', attributes: { name: 'app.example.com.' } }] },
+        { mode: 'managed', type: 'google_compute_security_policy', name: 'firewall', instances: [{ index_key: web.id, attributes: { name: 'sdf-web' } }] },
+        { mode: 'managed', type: 'google_dns_managed_zone', name: 'run_app', instances: [{ index_key: 0, attributes: { name: 'prod-run-app' } }] },
+        { mode: 'managed', type: 'google_dns_record_set', name: 'run_app', instances: [{ index_key: 0, attributes: { name: 'run.app.' } }] },
+        { mode: 'managed', type: 'google_dns_record_set', name: 'run_app_wildcard', instances: [{ index_key: 0, attributes: { name: '*.run.app.' } }] },
+      ],
+    });
+
+    // Stale copy: web has no domains or firewall, and api has no private callers.
+    const staleSource: EnvironmentRecordsSource = {
+      ...source,
+      resources: [
+        web,
+        { id: apiId, resourceType: 'service', name: 'api', computeDriver: 'cloud_run', status: 'healthy',
+          spec: { ...apiSpec, invokers: [] }, appliedSpec: { ...apiSpec, invokers: [] }, adoption: null, deploymentSource: null },
+      ],
+    };
+    const staleRecords = buildEnvironmentRecords({ ...staleSource, stateGeneration: '1' });
+    const staleCheck = compareStateWithRecords({ bytes: lbState, generation: '2' }, staleRecords);
+    expect(staleCheck.unknownResources).toEqual([
+      'DNS record app.example.com.',
+      'HTTPS certificate sdc-app',
+      'firewall policy sdf-web',
+      'load balancer HTTP forwarding rule prod-lb-http',
+      'load balancer HTTP proxy prod-lb-redirect',
+      'load balancer HTTP redirect map prod-lb-redirect',
+      'load balancer HTTPS forwarding rule prod-lb-https',
+      'load balancer HTTPS proxy prod-lb',
+      'load balancer URL map prod-lb',
+      'load balancer address prod-lb',
+      'load balancer backend service sdl-web',
+      'load balancer network endpoint group sdl-web',
+      'private DNS record *.run.app.',
+      'private DNS record run.app.',
+      'private DNS zone prod-run-app',
+    ]);
+
+    // Current copy: web has the domain, DNS zone and firewall applied, and api has web as a private caller.
+    const webWithAll = {
+      ...(web.appliedSpec as Record<string, unknown>),
+      domains: ['app.example.com'],
+      dnsZone: 'example-com',
+      firewall: { rules: [{ action: 'block', match: 'ip', ranges: ['203.0.113.0/24'] }], otherwise: 'allow' },
+    };
+    const currentSource: EnvironmentRecordsSource = {
+      ...source,
+      resources: [
+        { ...web, spec: webWithAll, appliedSpec: webWithAll },
+        { id: apiId, resourceType: 'service', name: 'api', computeDriver: 'cloud_run', status: 'healthy',
+          spec: apiSpec, appliedSpec: apiSpec, adoption: null, deploymentSource: null },
+      ],
+    };
+    const currentRecords = buildEnvironmentRecords({ ...currentSource, stateGeneration: '2' });
+    const currentCheck = compareStateWithRecords({ bytes: lbState, generation: '2' }, currentRecords);
+    expect(currentCheck.unknownResources).toEqual([]);
+    expect(currentCheck.changedSinceCopy).toBe(false);
   });
 });

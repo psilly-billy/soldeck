@@ -4,6 +4,7 @@ import { useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react
 import { LoaderCircle, ShieldCheck, Workflow } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
+import { GatedButton } from '@/components/ui/gated-button';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import {
@@ -26,8 +27,12 @@ import {
 import {
   bucketEditRisks, jobEditRisks, sameManagedSpec, type EditRisk,
 } from '../../../../../packages/core/src/managed-edits';
+import { PROJECT_IAM_PERMISSION, savePermissions } from '../../../../../packages/core/src/engine-permissions';
+import { PRIVATE_DNS_ZONE_PERMISSION, PRIVATE_NETWORK_PERMISSIONS } from '../../../../../packages/core/src/gcp-permissions';
 import { serviceUrlEnvVarName } from '../../../../../packages/core/src/managed-resources';
-import { PRIVATE_CALLS_NOTE, serviceCallsArePrivate } from '../../../../../packages/core/src/private-service-calls';
+import {
+  PRIVATE_CALLS_NOTE, environmentHasPrivateServiceCalls, serviceCallsArePrivate,
+} from '../../../../../packages/core/src/private-service-calls';
 import { DEFAULT_SCHEDULE_TIME_ZONE, scheduleTimeZones } from '../../../../../packages/core/src/schedule-time-zones';
 import { databaseTiersIn } from '../../../../../packages/core/src/cloud-sql-tiers';
 import { useProjectAccess } from '@/components/project-access';
@@ -49,8 +54,10 @@ import { ExposureChoice } from '@/components/services/exposure-choice';
 import { ServiceDomainFields, domainsGate } from '@/components/services/service-domain-fields';
 import { FirewallRulesSection } from '@/components/services/firewall-rules-section';
 import { firewallGate, hasFirewallSettings, reconcileFirewallWithDomains } from '@/components/services/firewall-rules-model';
+import { CdnSection } from '@/components/services/cdn-section';
+import { firewallCdnRefusal, reconcileCdn, type CdnClearedReason } from '@/components/services/cdn-model';
 import {
-  PUBLIC_ACCESS_STATEMENT, exposureFromSpec, publicExposureGate, turnsPublicOn,
+  PUBLIC_ACCESS_STATEMENT, PUBLIC_EXPOSURE_PERMISSION, exposureFromSpec, publicExposureGate, turnsPublicOn,
 } from '@/components/services/service-exposure';
 import { specList, specNumber, specText, storageClassLabel } from './resource-list';
 import { resolveBoundWorkloads } from './bound-workloads-model';
@@ -101,7 +108,8 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
     managed, external, environment, target, protectedEnvironment, locked, lockReason, saveResource, closeForm: closeWorkspaceForm, liveDatabaseStates,
   } = useWorkspace();
   const closeForm = onClose ?? closeWorkspaceForm;
-  const { gate } = useProjectAccess();
+  const { gate, access, loading: accessLoading } = useProjectAccess();
+  const checkingAccess = accessLoading && !access;
   const { kind, resource } = state;
   const { label } = RESOURCE_KINDS[kind];
   const editing = resource !== undefined;
@@ -161,6 +169,7 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
   const [hadDomains] = useState(values.domains.trim() !== '');
   const [hadFirewall] = useState(() => hasFirewallSettings(values.firewall));
   const [firewallClearedNotice, setFirewallClearedNotice] = useState(false);
+  const [cdnClearedReason, setCdnClearedReason] = useState<CdnClearedReason | null>(null);
   const callers = new Map<string, WorkloadOption>();
   for (const item of managed) {
     if (item.resourceType === 'service' && !item.releasedAt && !item.adoption && item.name !== values.name) {
@@ -169,8 +178,44 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
   }
   for (const caller of initialInvokers) if (!callers.has(caller)) callers.set(caller, { name: caller, kind: null });
   const callerOptions = [...callers.values()].sort((a, b) => a.name.localeCompare(b.name));
+  // Every applied resource of the environment Soldeck created (not released or adopted),
+  // so savePermissions knows whether the private network and private DNS zone already exist.
+  const appliedEnvironment = useMemo(
+    () => managed
+      .filter(item => !item.releasedAt && !item.adoption && item.appliedSpec != null)
+      .map(item => ({ resourceType: item.resourceType, spec: { ...item.appliedSpec, name: item.name } })),
+    [managed],
+  );
+  const envHasPrivateCalls = useMemo(() => environmentHasPrivateServiceCalls(appliedEnvironment), [appliedEnvironment]);
+  const envHasNetwork = useMemo(
+    () => envHasPrivateCalls || appliedEnvironment.some(item => item.resourceType === 'database'),
+    [appliedEnvironment, envHasPrivateCalls],
+  );
+  const draftSpec = useMemo(() => buildSpec(kind, values), [kind, values]);
+  const appliedSpec = resource?.managed?.appliedSpec;
+  const neededPermissions = useMemo(() => savePermissions({
+    kind,
+    spec: draftSpec,
+    applied: appliedSpec,
+    environment: appliedEnvironment,
+  }), [kind, draftSpec, appliedSpec, appliedEnvironment]);
+  const saveDeniedReason = neededPermissions.length > 0 ? gate(neededPermissions) : null;
+  const submitBlockedReason = (locked ? (lockReason ?? 'Changes are paused.') : null) ?? saveDeniedReason;
   // Allowing a service to call this one is an IAM grant on this service, as Public is.
-  const callersReason = publicExposureGate(gate);
+  // Giving an Internal service the environment's first private caller also creates the private
+  // DNS zone (and the private network if none exists yet). If callers are already selected (for
+  // example after switching from Authenticated to Internal), keep the field usable so they can
+  // be unchecked while Save stays gated by savePermissions.
+  const privateCallerExtraPermissions = kind === 'service' && values.exposure === 'internal' && !envHasPrivateCalls && values.invokers.length === 0
+    ? [PRIVATE_DNS_ZONE_PERMISSION, ...(envHasNetwork ? [] : [PRIVATE_NETWORK_PERMISSIONS[0]!])]
+    : [];
+  const callersReason = privateCallerExtraPermissions.length > 0
+    ? gate([PUBLIC_EXPOSURE_PERMISSION, ...privateCallerExtraPermissions])
+    : publicExposureGate(gate);
+  // Attaching a service or job to a database updates the project IAM policy. Keep existing
+  // bindings selectable so they can still be removed; Save stays gated by savePermissions when
+  // a new workload is ticked.
+  const databaseBindDeniedReason = kind === 'database' && !checkingAccess ? gate(PROJECT_IAM_PERMISSION) : null;
   // Services that call an Internal service reach it through the environment's private network.
   const privateCalls = kind === 'service' && serviceCallsArePrivate({
     ingress: values.exposure === 'internal' ? 'private' : 'public',
@@ -250,7 +295,7 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting || locked) return;
+    if (submitting || locked || (!checkingAccess && saveDeniedReason !== null)) return;
     if (managedTwin) {
       fail(`A ${label} named ${name} already exists in this Environment. Close this sheet and edit it instead.`);
       return;
@@ -432,7 +477,19 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
                 <div className="sm:col-span-2">
                   <ExposureChoice
                     value={values.exposure}
-                    onChange={exposure => setValues(current => ({ ...current, exposure, publicConfirmed: false }))}
+                    onChange={exposure => {
+                      const nextHasDomains = exposure !== 'internal' && formDomains(values.domains).length > 0;
+                      const nextIsPublic = exposure === 'public';
+                      const { clearedReason } = reconcileCdn(values.cdn, { hasDomains: nextHasDomains, isPublic: nextIsPublic });
+                      if (clearedReason) setCdnClearedReason(clearedReason);
+                      else if (nextIsPublic && cdnClearedReason === 'not_public') setCdnClearedReason(null);
+                      setValues(current => ({
+                        ...current,
+                        exposure,
+                        publicConfirmed: false,
+                        cdn: reconcileCdn(current.cdn, { hasDomains: nextHasDomains, isPublic: nextIsPublic }).cdn,
+                      }));
+                    }}
                     disabled={submitting}
                     publicReason={initialExposure === 'public' ? null : publicExposureGate(gate)}
                     confirmPublic={values.publicConfirmed}
@@ -550,12 +607,16 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
                     const { cleared } = reconcileFirewallWithDomains(values.firewall, nextHasDomains);
                     if (cleared) setFirewallClearedNotice(true);
                     else if (nextHasDomains) setFirewallClearedNotice(false);
+                    const { clearedReason } = reconcileCdn(values.cdn, { hasDomains: nextHasDomains, isPublic: values.exposure === 'public' });
+                    if (clearedReason) setCdnClearedReason(clearedReason);
+                    else if (nextHasDomains && cdnClearedReason === 'no_domains') setCdnClearedReason(null);
                     setValues(current => ({
                       ...current,
                       domains: value,
-                      // Clearing the last domain unticks "Only answer on these domains" and clears firewall rules.
+                      // Clearing the last domain unticks "Only answer on these domains", clears firewall rules and turns caching off.
                       domainsOnly: nextHasDomains ? current.domainsOnly : false,
                       firewall: reconcileFirewallWithDomains(current.firewall, nextHasDomains).firewall,
+                      cdn: reconcileCdn(current.cdn, { hasDomains: nextHasDomains, isPublic: current.exposure === 'public' }).cdn,
                     }));
                   }}
                   onDomainsOnly={checked => set('domainsOnly', checked)}
@@ -569,10 +630,23 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
                   hadFirewall={hadFirewall}
                   clearedNotice={firewallClearedNotice}
                   deniedReason={firewallGate(gate)}
+                  cdnConflictReason={firewallCdnRefusal(values.cdn.enabled)}
                   disabled={submitting}
                   onChange={next => {
                     setFirewallClearedNotice(false);
                     set('firewall', next);
+                  }}
+                />
+                <CdnSection
+                  values={values.cdn}
+                  hasDomains={values.exposure !== 'internal' && formDomains(values.domains).length > 0}
+                  isPublic={values.exposure === 'public'}
+                  hasFirewall={values.exposure !== 'internal' && hasFirewallSettings(values.firewall)}
+                  clearedReason={cdnClearedReason}
+                  disabled={submitting}
+                  onChange={next => {
+                    setCdnClearedReason(null);
+                    set('cdn', next);
                   }}
                 />
               </>
@@ -754,7 +828,9 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
                 options={workloadOptions}
                 selected={values.boundWorkloads}
                 onChange={names => set('boundWorkloads', names)}
-                hint={BINDING_HINT[kind]}
+                hint={databaseBindDeniedReason
+                  ? <>{BINDING_HINT[kind]} <span data-testid="database-bind-denied">{databaseBindDeniedReason}</span></>
+                  : BINDING_HINT[kind]}
                 disabled={submitting}
               />
             )}
@@ -773,7 +849,7 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
 
           <CostEstimatePanel
             region={target.defaultRegion}
-            resources={[{ resourceType: kind, spec: { ...storedSpec, ...buildSpec(kind, values) } }]}
+            resources={[{ resourceType: kind, spec: { ...storedSpec, ...draftSpec } }]}
             before={editing && kind === 'database' && resource.managed?.appliedSpec ? [{ resourceType: kind, spec: resource.managed.appliedSpec }] : undefined}
           />
 
@@ -798,14 +874,22 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
                 : 'Soldeck prepares a preview of changes and applies it as soon as it is ready, unless it would undo something changed outside Soldeck: then it waits for you. Follow its progress on the Activity tab.'}
           </span>
         </p>
+        {!locked && !checkingAccess && saveDeniedReason && (
+          <p className="text-xs leading-relaxed text-muted-foreground" data-testid="save-permission-denied">
+            {saveDeniedReason}
+          </p>
+        )}
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Button type="button" variant="ghost" disabled={submitting} onClick={closeForm}>Cancel</Button>
-          <span title={locked ? lockReason ?? undefined : undefined} className={cn('inline-flex', locked && 'cursor-not-allowed')}>
-            <Button type="submit" disabled={submitting || locked} aria-busy={submitting || undefined}>
-              {submitting && <LoaderCircle className="animate-spin" aria-hidden="true" />}
-              {submitting ? 'Preparing preview…' : editing ? 'Save changes' : `Create ${label}`}
-            </Button>
-          </span>
+          <GatedButton
+            type="submit"
+            reason={submitBlockedReason}
+            disabled={submitting}
+            aria-busy={submitting || undefined}
+          >
+            {submitting && <LoaderCircle className="animate-spin" aria-hidden="true" />}
+            {submitting ? 'Preparing preview…' : editing ? 'Save changes' : `Create ${label}`}
+          </GatedButton>
         </div>
       </div>
     </form>

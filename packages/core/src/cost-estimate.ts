@@ -12,6 +12,7 @@ import type { databaseTiers } from './managed-extras';
 import { PRIVATE_DNS_ZONE_MONTHLY_USD, serviceCallsArePrivate } from './private-service-calls';
 import { ALERT_COST_NOTE } from './alerts';
 import { firewallPolicyRuleCount, serviceFirewall } from './service-firewall';
+import { serviceCdn } from './service-cdn';
 
 export { GCP_PRICES_AS_OF, POINT_IN_TIME_RECOVERY_COST } from './gcp-prices';
 
@@ -188,13 +189,23 @@ function estimateService(spec: Record<string, unknown>, region: string): Resourc
   const domains = Array.isArray(spec.domains) ? spec.domains.length : 0;
   if (!domains || isUnpriced(cost)) return cost;
   const monthlyUsd = round2(GLOBAL_PRICES.loadBalancerFirstRulesHour * HOURS_PER_MONTH);
-  return withFirewall(spec, {
+  return withCdn(spec, withFirewall(spec, {
     ...cost, monthlyUsd: round2(cost.monthlyUsd + monthlyUsd),
     lines: [...cost.lines, {
       label: 'HTTPS load balancer for domains (one charge for the project, shared by all its domains)', monthlyUsd, shared: 'load_balancer',
     }],
     byUse: `${cost.byUse} ${LOAD_BALANCER_BY_USE}`,
-  });
+  }));
+}
+
+/** What caching on a service's domains adds: no fixed charge, only what Cloud CDN charges by use. */
+export const CDN_BY_USE = 'Caching on its domains has no fixed charge; it is charged by use: '
+  + `about $${GLOBAL_PRICES.cdnCacheEgressGib.toFixed(2)} per GB served from the cache, `
+  + `$${GLOBAL_PRICES.cdnCacheFillGib.toFixed(2)} per GB copied into it, `
+  + `and $${GLOBAL_PRICES.cdnTenThousandLookups.toFixed(4)} per 10,000 requests it looks up.`;
+
+function withCdn(spec: Record<string, unknown>, cost: ResourceCost): ResourceCost {
+  return serviceCdn(spec) ? { ...cost, byUse: `${cost.byUse} ${CDN_BY_USE}` } : cost;
 }
 
 /** What a firewall adds by use: Cloud Armor also charges the requests its rules check. */
@@ -482,15 +493,18 @@ export function describePlanCosts(
     // A database that had no limit keeps none: said every time, so it is never a surprise.
     const keptUnlimited = cost.storageGrowth?.limitGb === null && was.storageGrowth?.limitGb === null
       ? 'Storage increases on its own with no limit, as before. Set a storage growth limit in its settings to cap it.' : null;
+    // Caching turned on adds no fixed charge, so it is named by what it charges by use.
+    const cdnAdded = cost.byUse.includes(CDN_BY_USE) && !was.byUse.includes(CDN_BY_USE) ? ` ${CDN_BY_USE}` : '';
     if (sameCost(was, cost)) {
       if (keptUnlimited) lines.push(`${label(cost)}: ${keptUnlimited[0].toLowerCase()}${keptUnlimited.slice(1)}`);
+      else if (cdnAdded) lines.push(`${label(cost)}: ${formatMonthly(cost.monthlyUsd)}, as before.${cdnAdded}`);
       continue;
     }
     const amount = formatMonthly(cost.monthlyUsd) === formatMonthly(was.monthlyUsd)
       ? `${formatMonthly(cost.monthlyUsd)}, as before`
       : `${formatMonthly(cost.monthlyUsd)}, ${formatWasMonthly(was.monthlyUsd)}`;
     const growthText = keptUnlimited ?? growth;
-    lines.push(`${label(cost)}: ${amount}.${growthText ? ' ' + growthText : ''}`);
+    lines.push(`${label(cost)}: ${amount}.${growthText ? ' ' + growthText : ''}${cdnAdded}`);
   }
   for (const [id, was] of previous) {
     if (next.has(id) || isUnpriced(was) || was.monthlyUsd <= 0) continue;

@@ -23,6 +23,7 @@ A **managed service** is a Cloud Run service Soldeck created. An **external serv
 | Stage, promote or roll back a revision | [Deploy history, traffic and rollback](#deploy-history-traffic-and-rollback) |
 | Use my own domain | [Custom domains](#custom-domains) |
 | Allow or block traffic by address or country, or limit requests | [Firewall rules](#firewall-rules) |
+| Cache answers close to visitors on your domains | [Caching](#caching) |
 | Read logs and metrics | [Logs and metrics](#logs-and-metrics) |
 | Edit or delete the service | [Edit or delete a service](#edit-or-delete-a-service) |
 | Keep old images from piling up | [Image cleanup](#image-cleanup) |
@@ -77,7 +78,9 @@ You choose these when you create or edit a managed service. In the Deploy flow, 
 | **Who can reach it** | **Internal**, **Authenticated** or **Public** (below). | **Authenticated** |
 | **External databases** | Up to 16 synced external Cloud SQL databases in the project. | None |
 | **Services that may call it** | Up to 20 other services Soldeck created in the same environment. Works for Internal, Authenticated and Public services; not offered with **Only answer on these domains**. | None |
-| **Firewall rules** | Optional, for services with at least one domain. Up to 10 ordered rules (each allowing or blocking 1 to 10 IPv4/IPv6 addresses or ranges, or 1 to 5 countries), **Everything else** (**Allow** or **Block**), and an optional request limit (`10` to `10,000` requests a minute per address). Enforced by Google Cloud Armor. See [Firewall rules](#firewall-rules). | None |
+| **Domains** | Optional, for **Authenticated** or **Public** services. Up to 5 domains per service and 15 per environment, served over HTTPS through the environment's shared load balancer, with optional **Only answer on these domains** (closes `run.app` from the internet) and **Cloud DNS zone for these domains**. See [Domains on a load balancer](#domains-on-a-load-balancer). | None |
+| **Firewall rules** | Optional, for services with at least one domain and no caching. Up to 10 ordered rules (each allowing or blocking 1 to 10 IPv4/IPv6 addresses or ranges, or 1 to 5 countries), **Everything else** (**Allow** or **Block**), and an optional request limit (`10` to `10,000` requests a minute per address). Enforced by Google Cloud Armor. See [Firewall rules](#firewall-rules). | None |
+| **Caching** | Optional, for **Public** services with at least one domain and no firewall rules. **Files, and what the service marks** (with **Keep copies for** from 1 minute to 24 hours, default 1 hour) or **Only what the service marks**. Served by Google Cloud CDN. See [Caching](#caching). | Off |
 | **Environment variables** | Up to 100 pairs. A name has letters, numbers and underscores and does not start with a number. `PORT` and names starting with `K_`, `CLOUD_RUN_`, `SOLDECK_` or `X_GOOGLE_` are reserved. A value is up to 32 KiB. All variables together are at most 512 KiB (a quote, backslash or line break counts as two bytes, another control character as six), so the request stays under the 1 MiB Soldeck takes. Keep a large value in a secret. | None |
 
 ### Access options (**Who can reach it**)
@@ -109,7 +112,7 @@ Other rules:
 
 - A service set to **Only answer on these domains** cannot take callers, because callers use its `run.app` address.
 - Only services Soldeck created in the same environment can be chosen: jobs, adopted or existing services, and services in another environment cannot be chosen.
-- Choosing callers needs `run.services.setIamPolicy`, like **Public**.
+- Choosing callers needs `run.services.setIamPolicy`, like **Public**. Giving an **Internal** service the environment's first caller also needs `dns.managedZones.create` (and `compute.networks.create` if the environment has no private network yet).
 - Adding a caller gives it a new variable (and, for an **Internal** service, connects it to the private network), so the caller gets a new revision. It gets the caller's traffic once ready, like any settings change; the form and the preview say so.
 - The preview names each permission ("Create Permission to call (Cloud Run invoker) Service shop-worker for Service shop-api") and the variable the caller gets or loses. Removing a caller removes both.
 - When a caller is deleted, its preview names the permission that goes with it, and Soldeck takes its name off every list in the environment. A new service with the same name gets nothing until you choose it again.
@@ -124,7 +127,7 @@ Other rules:
 | **Databases** | Bind from the database's form; the service joins the environment's private network. Or pick synced **External databases** on the service: that mounts `/cloudsql` (or uses private TCP) and sets `SOLDECK_EXTERNAL_DATABASES` with connection details that are not secret. See [Databases](databases.md). |
 | **Buckets** | Bind from the bucket's form to grant object read and write access. See [Buckets](buckets.md). |
 
-Each managed service runs as its own **service account** (the Google identity it runs as), named `sdw-` and 26 hex characters. Soldeck grants it only what its bound secrets, buckets and databases need, plus the invoker role on each service that lists it as a caller. See [Services and jobs: identities, recovery and traffic](service-operations.md#workload-service-accounts).
+Each managed service runs as its own **service account** (the Google identity it runs as), named `sdw-` and 26 hex characters. Soldeck grants it only what its bound secrets, buckets and databases need, plus the invoker role on each service that lists it as a caller. Deleting a service also removes it from the secrets, databases and buckets it was attached to (along with any caller lists, topics and alerts), so a new service with the same name gets nothing until you attach it again. See [Services and jobs: identities, recovery and traffic](service-operations.md#workload-service-accounts).
 
 ## The service page
 
@@ -132,10 +135,10 @@ Select a service in **Resources**. The header has **Deploy** (managed services),
 
 | Tab | What it holds |
 |---|---|
-| **Overview** | Service URL, **Access & networking**, **Traffic routing**, **Stage a revision** (managed services), and **Runtime configuration (checked in GCP)** with alerts when live Cloud Run differs from Soldeck's settings. |
+| **Overview** | Service URL, **Access & networking**, **Traffic routing**, **Stage a revision** (managed services), **Alerts** (managed services), and **Runtime configuration (checked in GCP)** with alerts when live Cloud Run differs from Soldeck's settings. |
 | **Deployments** | Revisions (20 per page, **Load more revisions**), traffic, tags, the commit or image of each, who started it, traffic and rollback buttons, a **Logs** shortcut, and health checks for staged revisions. |
 | **Logs & Metrics** | Metrics and logs per revision. |
-| **Settings** | **Custom domains & HTTPS**, Git source (managed services), **Ownership** (**Adopt into Soldeck** or **Release ownership**), **Configuration** (**Edit configuration**), and **Delete service**. |
+| **Settings** | **Domains on the load balancer** (managed services, with firewall rules, caching and **Clear the cache**), **Custom domains & HTTPS**, Git source (managed services), **Ownership** (**Adopt into Soldeck** or **Release ownership**), **Configuration** (**Edit configuration**), and **Delete service**. |
 
 ## Deploy history, traffic and rollback
 
@@ -167,7 +170,7 @@ There are two ways to give a service your own domain. Use **a load balancer** un
 |---|---|---|
 | Where it works | Every region | 10 regions |
 | Google's status | Generally available | Preview |
-| Fixed cost | About $18 a month for the whole project, however many domains use it | None |
+| Fixed cost | About $18 a month for the project's first 5 forwarding rules (covers up to 2 environments with domains; each extra rule adds about $7 a month) | None |
 | How it is made | A setting of the service, with the usual preview and approval | At once, from the service page |
 | Domain ownership | Not checked: the certificate is issued once the domain's DNS points at the load balancer | Your Google account must be a verified owner |
 | Closing the `run.app` address | Optional (**Only answer on these domains**) | No: the `run.app` address stays reachable |
@@ -189,7 +192,7 @@ What you get:
 - **The service must be Authenticated or Public.** An **Internal** service cannot have a domain, and choosing **Internal** removes its domains. On an **Authenticated** service, callers still need permission and a Google identity token on the domain, exactly as on its `run.app` address.
 - **Closing the `run.app` address is optional.** By default the `run.app` address keeps working alongside your domains. Tick **Only answer on these domains** to close it: requests to the `run.app` address from the internet then stop answering (Google answers 404), and the service cannot also use **Services that may call it**, because those callers use the `run.app` address. A service whose Blueprint gives it its own `run.app` address in a variable (n8n, for its webhooks) cannot use it either. Your domains keep working, and Google's own callers in the same project (Pub/Sub or Cloud Scheduler, for example) keep reaching the service. Soldeck can no longer test a staged revision of the service from your computer, because that test calls the `run.app` address: the check says so and stays **unavailable**.
 - **A domain belongs to one service** in the project. Soldeck refuses to give it to a second one: "`<domain>` is already a domain of service `<name>` in this project."
-- **Cost.** About $18 a month for the project's first 5 load balancer ports (Soldeck uses 2 per environment), plus about $0.008 per GB that passes through. The address and the certificates are free. The cost estimate counts this once.
+- **Cost.** About $18 a month for the project's first 5 forwarding rules, plus about $0.008 per GB that passes through. Soldeck uses 2 forwarding rules per environment with domains (HTTPS and HTTP redirect), so 1 or 2 environments with domains share that $18; a 3rd environment with domains brings the project to 6 rules (adding about $7 a month for the 6th rule), and each further environment with domains adds 2 rules (about $15 a month, at $0.01 an hour per extra rule). The address and the certificates are free. The cost estimate counts the base charge once.
 - **Permissions and APIs.** Needs the Compute Engine API (and the Cloud DNS API when you name a zone), which Soldeck turns on with the change as it does for other resources, and the permission to create a load balancer (`compute.globalForwardingRules.create`, held by Owner, Editor and Compute Load Balancer Admin). Without it the **Domains** field is disabled and says so; a service that already has domains keeps the field, so you can still remove one.
 - **Not for adopted services.** Only a service Soldeck created can have these domains.
 
@@ -219,7 +222,32 @@ What visitors see and how it behaves:
 - **Limits.** Up to 10 rules per service, 10 addresses or ranges per address rule, 5 countries per country rule, and a request limit between `10` and `10,000` requests a minute. Available only for services Soldeck created with at least one domain (not Internal or adopted services; an AI agent cannot propose firewall rules).
 - **Permission and API.** Adding or changing firewall rules needs `compute.securityPolicies.create` (held by Owner, Editor and Compute Security Admin), and uses the Compute Engine API (`compute.googleapis.com`). Without that permission, the **Firewall rules** section is disabled and names the missing permission, except that existing firewall rules can still be removed.
 - **Cost.** Google charges for Standard Cloud Armor per security policy (about $5 a month), per rule (about $1 a month, including the default rule and, when **Everything else** is **Allow** with a request limit, the extra catch-all rule that applies the limit), and by use per million requests checked (about $0.75 per million), with no free allowance. Because each service with rules gets its own policy, each such service adds its own Cloud Armor charges on top of the load balancer. Soldeck includes the fixed policy and rule charges in the cost estimate.
-- **What is not offered.** Standard Cloud Armor only: no preset WAF (web application firewall) rule sets, no bot protection, no per-path rules, no preview mode, and no adaptive protection. Rules added or edited directly on the policy in the Google Cloud console are set back at Soldeck's next change, like any other outside change.
+- **What is not offered.** Standard Cloud Armor only: no preset WAF (web application firewall) rule sets, no bot protection, no per-path rules, no preview mode, and no adaptive protection. Rules added or edited directly on the policy in the Google Cloud console are set back at Soldeck's next change, like any other outside change. Firewall rules cannot be combined with [Caching](#caching) on the same service.
+
+### Caching
+
+A **Public** service Soldeck created with at least one domain on the environment's load balancer can turn on caching under **Edit configuration → Caching**. Google Cloud CDN (a content delivery network) keeps copies of answers close to visitors and serves them without asking your service.
+
+What each mode caches:
+
+- **Files, and what the service marks.** Google caches common static files (images, styles, scripts, fonts and video) automatically, along with anything else the service marks as cacheable. HTML pages are not cached unless the service marks them. When the service does not say how long to keep a cached file, Google uses **Keep copies for** (from 1 minute to 24 hours, `60` to `86,400` seconds; default 1 hour, and at most 24 hours even if the service asks for longer).
+- **Only what the service marks.** Nothing is cached unless the service sends a `Cache-Control` header that allows it. The service controls how long each copy is kept.
+
+How your service controls what is cached:
+
+- **Mark an answer cacheable** by sending a `Cache-Control` header such as `Cache-Control: public, max-age=3600` (where `max-age` is the lifetime in seconds, often called a TTL or time to live).
+- **Keep an answer out of the cache** by sending `Cache-Control: private` or `Cache-Control: no-store`.
+- **Never mark per-person answers cacheable.** Never send a public `Cache-Control` header on answers that differ per signed-in person (account pages, private API answers or responses tied to a session cookie): Google serves cached copies without asking the service, so one visitor's answer would be served to others.
+
+How it behaves and what limits apply:
+
+- **Domains and Public services only.** Only requests through your domains pass through the load balancer and can be cached; the `run.app` address is never cached. Caching is offered only on a **Public** service because Google answers cached copies to anyone who asks without checking sign-in, which would bypass sign-in on an **Authenticated** or **Internal** service. If you remove the last domain or switch away from **Public**, the form turns caching off automatically and tells you so before you save.
+- **Cannot be combined with firewall rules.** Caching and **Firewall rules** cannot both be turned on for the same service. Google checks Cloud Armor backend firewall rules only on cache misses, so cached copies would still reach visitors or countries blocked by your rules. Turn off one before turning on the other.
+- **No error caching and no stale copies.** Soldeck sets both explicitly in each mode: error answers are not cached (`negative_caching = false`), and stale copies are never served (`serve_while_stale = 0`), not while the service is down or slow and not while a copy is checked again.
+- **Clearing the cache.** Because Google serves cached copies without asking the service, a change to a cached file shows only after its copy runs out or you clear the cache. Once caching is applied, **Settings → Domains on the load balancer** shows a read-only **Caching** summary and a **Clear the cache** button. Confirming asks Google to drop (invalidate) every cached copy for each of the service's domains so the next visitors are served by the service again. Clearing the cache runs directly as an operation with no change preview and reports per domain: if Google drops cached copies for some domains and refuses others (for example because of Google's per-minute limit), Soldeck names which domains were cleared and which were not, with Google's reason.
+- **Permission.** Turning caching on or off changes the load balancer backend and uses the same permission as domains (`compute.globalForwardingRules.create`). **Clear the cache** needs `compute.urlMaps.invalidateCache` (held by Owner, Editor and Compute Load Balancer Admin); without it, the button is disabled and names the missing permission.
+- **Cost.** Google Cloud CDN has no fixed monthly charge. Google charges by use: about $0.08 per GB served from the cache (first 10 TB a month to North America or Europe), $0.01 per GB copied into the cache (within North America or Europe), and $0.0075 per 10,000 cache lookups.
+- **What is not offered.** No custom cache keys, no signed URLs, no caching per path, and no serving stale copies while the service is down. Available only for services Soldeck created (not adopted services; an AI agent cannot propose caching).
 
 ### Direct domain mapping
 
@@ -248,7 +276,7 @@ To get an email when a managed service stops answering, returns server errors or
 ## Edit or delete a service
 
 - **Edit**: on a managed service, open **Settings** (or the row menu in **Resources**) and choose **Edit configuration** (needs `run.services.update`). Saving prepares a change preview. It names every variable it adds, changes or removes, and anything changed outside Soldeck it would undo. Whether it waits for you depends on the environment; see [Safety and permissions](safety-and-permissions.md).
-- **Delete**: open **Settings** and choose **Delete service…** (also in the menu; needs `run.services.delete`). Soldeck deletes the service and all its revisions. On a Protected environment it waits for typed approval in **Activity**.
+- **Delete**: open **Settings** and choose **Delete service…** (also in the menu; needs `run.services.delete`). Soldeck deletes the service and all its revisions, and removes it from any secrets, databases, buckets, caller lists, topics and alerts it was attached to so a new service with the same name gets nothing. On a Protected environment it waits for typed approval in **Activity**.
 - An **adopted** service keeps its configuration in Google Cloud: you cannot edit or delete it from Soldeck. Use **Release ownership** to stop tracking it. For an external service, see [Existing resources](existing-resources.md).
 
 ## Image cleanup

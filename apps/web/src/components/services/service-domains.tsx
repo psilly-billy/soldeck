@@ -326,7 +326,7 @@ export function ServiceDomainsPanel({
               onChange={event => setCreateConfirmed(event.target.checked)}
               className="mt-0.5"
             />
-            <span>I confirm creating a Cloud Run domain mapping for this service (TLS provisioning completes after DNS records are configured).</span>
+            <span>I confirm creating a Cloud Run domain mapping for this service (Google sets up HTTPS after you add the DNS records).</span>
           </label>
           {protectedEnv && (
             <label className="grid gap-1.5 font-medium text-foreground">

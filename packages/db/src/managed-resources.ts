@@ -48,6 +48,7 @@ import {
   type StructuralRecoveryAccepted,
 } from '../../core/src/managed-resources';
 import { withKeptFirewall } from '../../core/src/service-firewall';
+import { withKeptCdn } from '../../core/src/service-cdn';
 import {
   assertUnlocked, parseRecoveryRequest, notWaiting, lockWaitingChange, assertNoBoundSecretEnvClash,
   assertDomainsAreFree, assertInvokersAreServices, assertNoSecretCleanup,
@@ -55,9 +56,9 @@ import {
 import {
   STRUCTURAL_CHANGE_QUEUE, type TargetEnvironment, firstImageColumn, changeColumns, transaction, findEnvironment,
   findChange, changeConfirmedOverrides, appendAudit, enqueue, activeJobStates, reconcileStuckChanges,
-  recoveryAuditDetails, forgetCallers,
+  recoveryAuditDetails,
 } from './internal/structural-change-records';
-import { forgetTopicWorkloads } from './internal/topic-records';
+import { forgetDeletedResources } from './internal/deleted-workloads';
 import { assertUptimeAlertsStillWork } from './internal/alert-records';
 
 const resourceColumns = `id, organization_id AS "organizationId", environment_id AS "environmentId",
@@ -618,8 +619,9 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
       return upsertResource(environmentId, 'service', parsed.name, parsed.computeDriver, async (environment, existing, confirm, client) => {
         // The service form never sends the variables that get the service's own address: they are kept.
         // Nor does a save that is not the service form send the domains: they are kept too.
-        // Nor its firewall rules, which go with the domains.
-        const spec = withKeptFirewall(withKeptDomains(withKeptOwnUrlEnv(parsed, input, existing?.spec), input, existing?.spec), input, existing?.spec);
+        // Nor its firewall rules or caching, which go with the domains.
+        const spec = withKeptCdn(withKeptFirewall(withKeptDomains(withKeptOwnUrlEnv(parsed, input, existing?.spec), input, existing?.spec),
+          input, existing?.spec), input, existing?.spec);
         // Keeping an already-Public service Public (any later edit) needs no new confirmation.
         authorizePublicAccess({ wasPublic: serviceExposure(existing?.spec) === 'public', isPublic, confirmPublicAccess });
         if (firstImage) {
@@ -647,10 +649,10 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
             ...(firstImage.deploy.imageReference ? { imageReference: firstImage.deploy.imageReference } : {}),
             ...(creates ? { createPullThroughRepository: true as const } : {}) };
         }
-        await assertNoBoundSecretEnvClash(pool, organizationId, environment.id, spec);
-        await assertInvokersAreServices(pool, organizationId, environment.id, spec.invokers ?? [], serviceInvokers(existing?.spec));
-        await assertDomainsAreFree(pool, organizationId, environment.id, spec.name, spec.domains ?? [], serviceLoadBalancerDomains(existing?.spec));
         // On the request's own connection: one from the pool could wait on a pool this request already fills.
+        await assertNoBoundSecretEnvClash(client, organizationId, environment.id, spec);
+        await assertInvokersAreServices(client, organizationId, environment.id, spec.invokers ?? [], serviceInvokers(existing?.spec));
+        await assertDomainsAreFree(client, organizationId, environment.id, spec.name, spec.domains ?? [], serviceLoadBalancerDomains(existing?.spec));
         await assertUptimeAlertsStillWork(client, organizationId, environment.id, spec.name, spec);
         // As for a job, bucket or topic: a healthy service saved with the settings it already has
         // gets no change, which would only be an empty preview waiting for approval.
@@ -676,7 +678,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
         if (resource.status !== 'failed') throw new EnvironmentLockedError('This Managed Service is still being provisioned.');
         await client.query(`DELETE FROM managed_resources
           WHERE organization_id = $1 AND environment_id = $2 AND id = $3`, [organizationId, environmentId, serviceId]);
-        await forgetCallers(client, organizationId, environmentId, [resource.name]);
+        await forgetDeletedResources(client, organizationId, environmentId, [{ type: 'service', name: resource.name }]);
         await client.query(`INSERT INTO audit_log (organization_id, application_id, environment_id, cloud_target_id,
           actor, action, outcome, details)
           VALUES ($1, $2, $3, $4, $5, 'managed_service_deleted', 'succeeded', $6)`,
@@ -935,10 +937,8 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
         if (removed.length) {
           await client.query(`DELETE FROM managed_resources WHERE organization_id = $1 AND environment_id = $2
             AND id = ANY($3::uuid[])`, [...keys, removed.map(resource => resource.id)]);
-          await forgetCallers(client, organizationId, waiting.environmentId,
-            removed.filter(resource => resource.resourceType === 'service').map(resource => resource.name));
-          await forgetTopicWorkloads(client, organizationId, waiting.environmentId,
-            removed.filter(resource => resource.resourceType === 'job').map(resource => resource.name));
+          await forgetDeletedResources(client, organizationId, waiting.environmentId,
+            removed.map(resource => ({ type: resource.resourceType, name: resource.name })));
         }
         return { ...discarded, ...(removed.length ? { removedFromSoldeck } : {}) };
       }, requestQueue(pending.environmentId));

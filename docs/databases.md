@@ -58,7 +58,7 @@ Cloud SQL storage can grow but never shrink. Without a limit, a runaway (a log t
 
 ## Connect a service or job
 
-- **Managed database**: tick the service or job under **Bound workloads** when you create or edit the database. Soldeck connects it to the environment's private network and grants its service account `roles/cloudsql.client` (and `roles/cloudsql.instanceUser` when **IAM database authentication** is on). SQL `GRANT`s stay inside PostgreSQL or MySQL.
+- **Managed database**: tick the service or job under **Bound workloads** when you create or edit the database. Soldeck connects it to the environment's private network and grants its service account `roles/cloudsql.client` (and `roles/cloudsql.instanceUser` when **IAM database authentication** is on). Attaching a new service or job updates the project's access policy (`resourcemanager.projects.setIamPolicy`); without that permission, the form shows why and disables saving when a new workload is ticked. Deleting a bound service or job also removes it from the database's bound workloads, so a new one with the same name gets nothing until you attach it again. SQL `GRANT`s stay inside PostgreSQL or MySQL.
 - **External database**: select synced PostgreSQL or MySQL instances under **External databases** on the service or job form (up to 16). Soldeck mounts `/cloudsql` (or adds private network access) and sets `SOLDECK_EXTERNAL_DATABASES` with connection details that are not secret (including the engine's port, `5432` or `3306`, and MySQL's shorter IAM user name).
 
 Open **Connections → Connect** on the database page to copy the **Cloud SQL Auth Proxy command**, **Instance connection name**, **Cloud SQL Auth Proxy URL template** (`postgresql://` on port `5432` or `mysql://` on port `3306`) and **Direct Private-VPC URL template**.
@@ -79,7 +79,7 @@ On **Overview** under **Instance**, choose **Start**, **Stop**, **Restart** or *
   - Built-in system databases (`postgres`, `template0`, `template1` on PostgreSQL; `mysql`, `sys`, `information_schema`, `performance_schema` on MySQL) cannot be deleted from the list.
 - **Users** (**Connections → Users**): choose **Create user**.
   - A **Built-in** user takes a password of 8 to 1024 characters, or leave it blank and pick a managed secret in the same environment so Soldeck makes and stores the password. MySQL user names are up to 32 characters.
-  - With **IAM database authentication** on, you can also create an **IAM user** or an **IAM service account**. Enter the full email address; on MySQL, Cloud SQL signs IAM users in by the part before `@` (up to 32 characters). Choose **SQL GRANTs** on an IAM user to copy engine-specific `GRANT` statements to run as `postgres` (PostgreSQL) or `root` (MySQL).
+  - With **IAM database authentication** on, you can also create an **IAM user** or an **IAM service account**. Enter the full email address; on MySQL, Cloud SQL signs IAM users in by the part before `@` (up to 32 characters). Choose **SQL GRANTs** on an IAM user to copy engine-specific `GRANT` statements to run as `postgres` on PostgreSQL, or as a **Built-in** user created under **Connections → Users** on MySQL (a new managed MySQL database has no `root` user, and a **Built-in** user created here may grant permissions; `root` exists only on instances made outside Soldeck).
   - Built-in admin and system users (`postgres`, `pg_*` on PostgreSQL; `root`, `mysql.*` on MySQL) are protected from deletion in the list.
   - On a Protected environment, creating a built-in user or deleting a user or database asks for the environment name.
 - **Password rotation**:
@@ -163,7 +163,7 @@ Tearing down the environment asks the same tick for each protected database (see
 
 | Tab | What it holds |
 |---|---|
-| **Overview** | **Instance** facts, **Start**, **Stop**, **Restart**, **Fail over**, bound workloads, **Recent Cloud SQL operations**. |
+| **Overview** | **Instance** facts, **Start**, **Stop**, **Restart**, **Fail over**, **Alerts** (managed databases), bound workloads, **Recent Cloud SQL operations**. |
 | **Connections** | **Connect**, **Users**, **Databases**, **Replicas**, **Migration jobs**. |
 | **Backups & restore** | **Backups** (take, restore, delete, **Clone to a new instance**) and **Import / Export**. |
 | **Logs & Metrics** | Metric cards and log entries. |

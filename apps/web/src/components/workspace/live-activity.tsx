@@ -23,13 +23,19 @@ import Link from 'next/link';
 import { cn } from 'cn';
 import { serviceExposure, type ManagedResource } from '@soldeck/core';
 import { ElapsedTime, RelativeTime, useNow } from '@/components/relative-time';
+import { useProjectAccess } from '@/components/project-access';
 import { useWaitingForWorker, waitingLabel, WorkerWaitNote } from '@/components/worker-status';
 import { Button } from '@/components/ui/button';
+import { GatedButton } from '@/components/ui/gated-button';
 import { plainMessage } from '@/lib/plain-messages';
 import { parseTimestamp } from '@/lib/time';
 import { workspaceHref } from '@/lib/workspace-urls';
-import { isLiveActive, planResourceLines, type LiveItem, type LiveSource } from './model';
+import {
+  isLiveActive, isManageableKind, planResourceLines, RESOURCE_KINDS,
+  type LiveItem, type LiveSource, type WorkspaceResource,
+} from './model';
 import { CodeBlock, DiffChips, InlineAlert, StatusDot, StatusPill, TEXT_TONE } from './primitives';
+import { UPDATE_PERMISSION, gateOptional } from './resource-permissions';
 import { StructuralRecoveryControls } from './structural-recovery-controls';
 import { ConfirmationForm } from './live-confirmation-form';
 import { ProgressSteps } from './progress-steps';
@@ -555,7 +561,12 @@ function CompactRow({ item, onOpen }: { item: LiveItem; onOpen: () => void }) {
   );
 }
 
-function FailureCard({ item, onDismiss }: { item: LiveItem; onDismiss: () => void }) {
+function FailureCard({ item, onDismiss, onEdit, editDisabledReason }: {
+  item: LiveItem;
+  onDismiss: () => void;
+  onEdit?: () => void;
+  editDisabledReason?: string | null;
+}) {
   const [open, setOpen] = useState(false);
   const detailId = useId();
   const hasDetails = !!item.detail || item.steps.length > 0 || !!item.diff;
@@ -574,7 +585,18 @@ function FailureCard({ item, onDismiss }: { item: LiveItem; onDismiss: () => voi
                 <RelativeTime value={settledAt(item)} className="text-xs" />
               </span>
             </h2>
-            <div className="-ml-1.5 flex shrink-0 items-center gap-1 sm:-mr-1.5 sm:ml-0">
+            <div className="-ml-1.5 flex shrink-0 flex-wrap items-center gap-1 sm:-mr-1.5 sm:ml-0">
+              {onEdit && (
+                <GatedButton
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  reason={editDisabledReason}
+                  onClick={onEdit}
+                >
+                  Edit and try again
+                </GatedButton>
+              )}
               {hasDetails && (
                 <DisclosureButton open={open} onToggle={() => setOpen(value => !value)} controls={detailId}>
                   Details
@@ -748,8 +770,10 @@ export function LiveActivityBar({ resourceId }: {
   resourceId?: string;
 } = {}) {
   const {
-    liveItems, activeItems: allActiveItems, auditing, openActivity, scope, changes, target, environment,
+    liveItems, activeItems: allActiveItems, auditing, openActivity, scope, changes, resources, openForm, locked, lockReason,
+    target, environment,
   } = useWorkspace();
+  const { gate } = useProjectAccess();
   const shownInFull = useShownInFull();
   const now = useNow(15000);
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
@@ -859,9 +883,32 @@ export function LiveActivityBar({ resourceId }: {
           </div>
         ))}
 
-        {shownFailures.map(item => (
-          <FailureCard key={item.id} item={item} onDismiss={() => dismiss(item.id)} />
-        ))}
+        {shownFailures.map(item => {
+          let editableResource: WorkspaceResource | undefined;
+          if (scope !== 'project' && item.source === 'change' && typeof openForm === 'function') {
+            const change = changes.find(candidate => candidate.id === item.recordId);
+            if (change && change.action !== 'destroy') {
+              editableResource = (resources ?? []).find(candidate =>
+                candidate.origin === 'managed' && !candidate.adopted
+                && candidate.id === change.resourceId && isManageableKind(candidate.kind));
+            }
+          }
+          const editReason = editableResource
+            ? gateOptional(gate, UPDATE_PERMISSION[editableResource.kind])
+              ?? (editableResource.busy
+                ? `A change to this ${RESOURCE_KINDS[editableResource.kind].label} is in progress.`
+                : locked ? (lockReason ?? 'Changes are paused.') : null)
+            : null;
+          return (
+            <FailureCard
+              key={item.id}
+              item={item}
+              onDismiss={() => dismiss(item.id)}
+              onEdit={editableResource ? () => openForm(editableResource.kind, editableResource) : undefined}
+              editDisabledReason={editReason}
+            />
+          );
+        })}
         {hiddenFailures > 0 && (
           <button
             type="button"

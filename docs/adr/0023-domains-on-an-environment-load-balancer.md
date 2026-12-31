@@ -1,6 +1,7 @@
 # A Domain Is a Setting of a Service, Served by One Load Balancer per Environment
 
 **Status:** Accepted (2026-12-28).
+Later changed by [ADR 0024](0024-a-service-may-answer-only-on-its-domains.md), [ADR 0031](0031-firewall-rules-are-a-setting-of-a-service-with-domains.md) and [ADR 0032](0032-caching-is-a-setting-of-a-public-service-with-domains.md).
 
 A service Soldeck created can list its own domains in its settings (`ServiceSpec.domains`). Any domain in an environment makes the environment's change create one global external Application Load Balancer there, shared by every domain of the environment, with a Google-managed certificate per domain (builds on [ADR 0009](0009-nothing-changes-before-approval.md)).
 

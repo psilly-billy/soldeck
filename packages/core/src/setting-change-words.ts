@@ -275,6 +275,8 @@ export const SETTING_WORDS = {
   // `firewallWords`, never cut short: two sets of rules that differ must never read the same.
   firewallRules: { label: 'Firewall rules', format: value => typeof value === 'string' && value ? oneLine(value) : plainValue(value) },
   firewallAttached: { label: 'Firewall rules attached', format: onOff },
+  // Caching on a service's domains (`cdnSummary`, service-cdn.ts), on its load balancer backend.
+  cdn: { label: 'Caching on its domains', format: value => typeof value === 'string' && value ? oneLine(value) : 'off' },
 } satisfies Record<string, SettingWords>;
 
 export type SettingName = keyof typeof SETTING_WORDS;

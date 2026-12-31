@@ -1,6 +1,7 @@
 # A Service May Answer Only on Its Domains
 
 **Status:** Accepted (2026-12-29).
+Later changed by [ADR 0029](0029-callers-reach-an-internal-service-through-the-private-network.md), [ADR 0031](0031-firewall-rules-are-a-setting-of-a-service-with-domains.md) and [ADR 0032](0032-caching-is-a-setting-of-a-public-service-with-domains.md).
 
 A service with domains on the environment's load balancer ([ADR 0023](0023-domains-on-an-environment-load-balancer.md)) can be set to answer only through them (`ServiceSpec.domainsOnly`). Its `run.app` address then refuses requests from the internet.
 

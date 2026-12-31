@@ -149,6 +149,17 @@ const KNOWN_SENTENCES: ReadonlyArray<readonly [string, string]> = [
   ['Ownership mutation has already started.', 'Soldeck already started taking over or releasing this resource.'],
   ['The preview digest does not match.', 'This preview changed after you opened it. Look at the new preview and try again.'],
   ['The ownership mutation could not be verified.','Soldeck could not confirm whether taking over or releasing this resource finished.'],
+  // Legacy records-rebuild and claim messages stored before their wording was made plain.
+  ['Nothing changes in Google Cloud and the OpenTofu state is not moved, copied or changed.',
+    "Nothing changes in Google Cloud and Soldeck's records of this environment are not moved, copied or changed."],
+  ['The OpenTofu state next to this records copy cannot be read, so Soldeck cannot check that the copy knows every resource in it. Nothing was rebuilt.',
+    "Soldeck's records next to this records copy cannot be read, so Soldeck cannot check that the copy knows every resource in them. Nothing was rebuilt."],
+  ['This records copy says resources were applied, but there is no OpenTofu state next to it. A rebuild would plan to create them again, so nothing was rebuilt.',
+    "This records copy says resources were applied, but Soldeck's records are missing next to it. A rebuild would try to create them again, so nothing was rebuilt."],
+  ['The OpenTofu state changed after this records copy was written, so the copy may hold older settings than Google Cloud has. It knows every resource in the state. The first change after the rebuild waits for your approval and shows every difference.',
+    "Soldeck's records of this environment changed after this records copy was written, so the copy may hold older settings than Google Cloud has. It knows every resource in those records. The first change after the rebuild waits for your approval and shows every difference."],
+  ['A claim would leave this resource owned by two OpenTofu states. It was not claimed.',
+    'Claiming one resource would leave it tracked in two sets of Soldeck records. It was not claimed.'],
   // Deployments and access the services' accounts need.
   ['Managed Service rollouts require a durable candidate checkpoint.', 'Soldeck could not save the progress of this deployment, so it did not start it.'],
   ['Invalid Cloud SQL runtime user checkpoint.', "Soldeck could not read its saved progress for the service's database user."],
@@ -191,6 +202,10 @@ const KNOWN_PATTERNS: ReadonlyArray<readonly [RegExp, Replacement]> = [
   // both, so the words say neither ("update who has"), and the command that follows says which.
   [/Could not reconcile (\S+) (on|for) project/g, 'Could not update who has $1 $2 project'],
   [/ to reconcile (\S+) \(HTTP/g, ' to update who has $1 (HTTP'],
+  [/The OpenTofu state of this environment holds resources this records copy does not know: /g,
+    "Soldeck's records of this environment hold resources this records copy does not know: "],
+  [/This environment's OpenTofu state is in (gs:\/\/\S+), but this install keeps this project's records in (gs:\/\/\S+)\. Soldeck never moves state during a rebuild, so it rebuilt nothing\./g,
+    "Soldeck's records of this environment are in $1, but this install keeps this project's records in $2. Soldeck never moves its records during a rebuild, so it rebuilt nothing."],
   [/Could not update who has (\S+) on project "([^"]*)" after etag retries\./g, 'Could not update who has $1 on project "$2": its access policy kept changing while Soldeck tried.'],
 ];
 
@@ -205,7 +220,6 @@ const SOFTENINGS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bOpenTofu plan\b/g, 'change preview'],
   [/\bThis project's Soldeck state bucket\b/g, "Soldeck's records bucket for this project"],
   [/\bthis project's OpenTofu state\b/gi, "Soldeck's records for this project"],
-  [/\bOpenTofu state\b/g, "Soldeck's records"],
   [/\bSoldeck state bucket\b/g, "Soldeck's records bucket"],
   [/\bstate buckets\b/g, 'records buckets'],
   [/\bstate bucket\b/g, 'records bucket'],

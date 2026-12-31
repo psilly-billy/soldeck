@@ -201,6 +201,26 @@ describe('Delete application dialog', () => {
     expect(within(dialog).queryByRole('button', { name: 'Retry' })).toBeNull();
   });
 
+  it('lists topics and alerts by name like every other kind', async () => {
+    const [production, staging] = preview.environments;
+    stubFetch({ preview: {
+      ...preview,
+      environments: [{
+        ...production,
+        groups: [...production.groups, { kind: 'topic', count: 2, names: ['orders', 'refunds'] }, { kind: 'alert', count: 1, names: ['web-down'] }],
+        requiredPermissions: [...production.requiredPermissions, 'pubsub.topics.delete', 'monitoring.alertPolicies.delete'],
+      }, staging],
+      totals: { environments: 2, resources: 8, byKind: { service: 3, database: 1, bucket: 1, topic: 2, alert: 1 } },
+    } });
+    renderRow();
+    const dialog = await openDialog();
+    await within(dialog).findByTestId('application-deletion-review');
+    const shown = within(dialog).getByTestId('deletion-preview-production').textContent;
+    expect(shown).toContain('2 topics: orders, refunds');
+    expect(shown).toContain('1 alert: web-down');
+    expect(within(dialog).getByText(/This deletes 8 resources in 2 environments from\s+Google Cloud/)).toBeTruthy();
+  });
+
   it('skipping the final backup is sent as its own confirmation', async () => {
     const calls = stubFetch({
       preview: { ...preview, buckets: [], requires: { ...preview.requires, bucketObjects: false } },

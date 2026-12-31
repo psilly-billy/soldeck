@@ -24,11 +24,11 @@ import {
 import {
   STRUCTURAL_CHANGE_QUEUE, FIRST_GITHUB_DEPLOY_SETUP_NOTE, type StructuralJob, type ChangeRow, type TargetEnvironment,
   changeColumns, transaction, findEnvironment, changeConfirmedOverrides, appendAudit, ensureStructuralQueue, enqueue,
-  reconcileStuckChangesEverywhere, recoveryAuditDetails, confirmedDatabaseDeletions, forgetCallers,
+  reconcileStuckChangesEverywhere, recoveryAuditDetails, confirmedDatabaseDeletions,
   rememberAttemptedApply, forgetAttemptedApplies,
 } from './structural-change-records';
-import { forgetTopicWorkloads } from './topic-records';
-import { environmentLabel, forgetWatchingAlerts } from './alert-records';
+import { forgetDeletedResources } from './deleted-workloads';
+import { environmentLabel } from './alert-records';
 import {
   STRUCTURAL_LEASE_RENEW_MS, STRUCTURAL_LEASE_SECONDS, StructuralLeaseLostError, claimChange, leasedStatusOf, lockLeasedChange,
   releaseLease, renewWhileRunning, retryAfterLease, settle, type Settled, type StructuralLease,
@@ -97,10 +97,24 @@ async function finish(client: PoolClient, environment: TargetEnvironment, change
   const keys = [change.organizationId, change.id];
   const failed = 'errorMessage' in result;
   const outcome = failed ? 'failed' : 'succeeded';
+  const resourceKeys = [change.organizationId, change.environmentId, change.resourceId];
+  // A deletion OpenTofu applied is a deletion also when a step after it failed: the resource is gone
+  // from Google Cloud, so it is recorded as deleted and forgotten like one, and saving its name again
+  // makes a new resource. The change stays failed, its message saying what was done and what was not.
+  const appliedDelete = change.action === 'destroy' && (!failed || result.structuralApplyCompleted === true);
+  let errorMessage = failed ? result.errorMessage : null;
+  if (appliedDelete) {
+    const { rows: [done] } = await client.query<{ name: string; resourceType: ManagedResourceType }>(`UPDATE managed_resources
+      SET status = 'healthy', applied_spec = NULL, console_url = NULL, updated_at = clock_timestamp()
+      WHERE organization_id = $1 AND environment_id = $2 AND id = $3 RETURNING name, resource_type AS "resourceType"`, resourceKeys);
+    if (done) {
+      await forgetDeletedResources(client, change.organizationId, change.environmentId, [{ type: done.resourceType, name: done.name }]);
+      if (errorMessage !== null) errorMessage = appliedDeleteMessage(done.name, errorMessage);
+    }
+  }
   await client.query(`UPDATE structural_changes SET status = $3, completed_at = clock_timestamp(),
     error_message = $4 WHERE organization_id = $1 AND id = $2`,
-  [...keys, outcome, failed ? result.errorMessage : null]);
-  const resourceKeys = [change.organizationId, change.environmentId, change.resourceId];
+  [...keys, outcome, errorMessage]);
   // OpenTofu applied the whole plan (also when a step after it failed): see forgetAttemptedApplies.
   if (!failed || result.structuralApplyCompleted) await forgetAttemptedApplies(client, change.organizationId, change.environmentId);
   if (failed && result.structuralApplyCompleted) {
@@ -110,28 +124,17 @@ async function finish(client: PoolClient, environment: TargetEnvironment, change
       WHERE organization_id = $1 AND id = $2 AND github_deploy IS NOT NULL
         AND NOT (github_deploy ? 'firstDeploymentId') AND NOT (github_deploy ? 'ended')`, keys);
   }
-  if (failed) {
+  if (failed && !appliedDelete) {
     await client.query(`UPDATE managed_resources SET status = 'failed',
-      applied_spec = CASE WHEN NOT $4::boolean THEN applied_spec WHEN $5::boolean THEN NULL ELSE spec END,
+      applied_spec = CASE WHEN NOT $4::boolean THEN applied_spec ELSE spec END,
       updated_at = clock_timestamp()
-      WHERE organization_id = $1 AND environment_id = $2 AND (id = $3 OR ${isBlueprintMember('$6')})`,
-    [...resourceKeys, result.structuralApplyCompleted === true, change.action === 'destroy', change.id]);
-  } else {
-    const { rows: [done] } = await client.query<{ name: string; resourceType: ManagedResourceType }>(`UPDATE managed_resources SET status = 'healthy',
-      applied_spec = CASE WHEN $5::boolean THEN NULL ELSE spec END, console_url = $4,
-      updated_at = clock_timestamp() WHERE organization_id = $1 AND environment_id = $2 AND id = $3
-      RETURNING name, resource_type AS "resourceType"`,
-    [...resourceKeys, result.consoleUrl, change.action === 'destroy']);
-    // A deleted service is no longer anybody's caller: a service that later takes its name gets nothing.
-    if (change.action === 'destroy' && done?.resourceType === 'service') {
-      await forgetCallers(client, change.organizationId, change.environmentId, [done.name]);
-    }
-    if (change.action === 'destroy' && done?.resourceType === 'job') {
-      await forgetTopicWorkloads(client, change.organizationId, change.environmentId, [done.name]);
-    }
-    // The same change deleted the policies of the alerts that watched it (monitoring.tf).
-    if (change.action === 'destroy' && (done?.resourceType === 'service' || done?.resourceType === 'job' || done?.resourceType === 'database')) {
-      await forgetWatchingAlerts(client, change.organizationId, change.environmentId, [{ type: done.resourceType, name: done.name }]);
+      WHERE organization_id = $1 AND environment_id = $2 AND (id = $3 OR ${isBlueprintMember('$5')})`,
+    [...resourceKeys, result.structuralApplyCompleted === true, change.id]);
+  } else if (!failed) {
+    if (!appliedDelete) {
+      await client.query(`UPDATE managed_resources SET status = 'healthy', applied_spec = spec, console_url = $4,
+        updated_at = clock_timestamp() WHERE organization_id = $1 AND environment_id = $2 AND id = $3`,
+      [...resourceKeys, result.consoleUrl]);
     }
     const { rows: members } = await client.query<{ id: string; name: string; resourceType: ManagedResourceType }>(`
       SELECT id, name, resource_type AS "resourceType" FROM managed_resources
@@ -153,7 +156,20 @@ async function finish(client: PoolClient, environment: TargetEnvironment, change
   }
   await appendAudit(client, environment, change, 'structural worker',
     failed ? 'structural_change_failed' : 'structural_change_applied', outcome,
-    { phase, diffSummary: change.diffSummary, planOutput: change.planOutput, ...result });
+    { phase, diffSummary: change.diffSummary, planOutput: change.planOutput, ...result, ...(errorMessage === null ? {} : { errorMessage }) });
+}
+
+const MAKE_IT_AGAIN = /\s*Make the change again to finish; what was already applied is not repeated\.$/;
+
+/**
+ * The message of a deletion that reached Google Cloud but whose step after it failed: the resource
+ * is gone, so "make the change again" cannot apply. The step after every apply works from the whole
+ * Environment, so the next change finishes it.
+ */
+function appliedDeleteMessage(name: string, errorMessage: string) {
+  const again = MAKE_IT_AGAIN.test(errorMessage);
+  return `${name} was deleted from Google Cloud. ${errorMessage.replace(MAKE_IT_AGAIN, '')}`
+    + (again ? ' The next change in this environment finishes that step.' : '');
 }
 
 async function markRecoveryRequired(

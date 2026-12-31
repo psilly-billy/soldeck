@@ -18,6 +18,7 @@ import Link from 'next/link';
 import { ArrowUpRight, Check, LoaderCircle, Rocket, X } from 'lucide-react';
 import { cn } from 'cn';
 import { useProjectAccess } from '@/components/project-access';
+import { RUNTIME_ACCOUNT_PERMISSION } from '../../../../../packages/core/src/engine-permissions';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { GatedButton } from '@/components/ui/gated-button';
 import { Input } from '@/components/ui/input';
@@ -173,8 +174,8 @@ export function ContainerImageDeploy({
   }
 
   const publicReason = publicExposureGate(gate);
-  // Deploying to an existing service updates it; a new service is created first.
-  const permissionReason = gate(target ? 'run.services.update' : ['run.services.create', 'run.services.update']);
+  // Deploying to an existing service updates it; a new service is created with its runtime service account first.
+  const permissionReason = gate(target ? 'run.services.update' : ['run.services.create', 'run.services.update', RUNTIME_ACCOUNT_PERMISSION]);
   // A new Public service needs the confirmed statement; the server refuses it otherwise.
   const publicUnconfirmed = !target && exposure === 'public' && !publicConfirmed;
 

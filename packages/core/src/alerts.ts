@@ -310,7 +310,8 @@ export function uptimeCheckProblem(serviceSpec: unknown): string | null {
 export function uptimeCheckTarget(serviceSpec: unknown): { kind: 'run_app'; signIn: boolean } | { kind: 'domain'; host: string } | null {
   if (uptimeCheckProblem(serviceSpec) || !serviceSpec || typeof serviceSpec !== 'object') return null;
   if (serviceDomainsOnly(serviceSpec)) {
-    const [host] = serviceLoadBalancerDomains(serviceSpec);
+    // Alphabetical, as monitoring.tf sorts them, so a spec saved in another order checks the same host.
+    const [host] = [...serviceLoadBalancerDomains(serviceSpec)].sort();
     return host ? { kind: 'domain', host } : null;
   }
   return { kind: 'run_app', signIn: (serviceSpec as { allowUnauthenticated?: unknown }).allowUnauthenticated !== true };

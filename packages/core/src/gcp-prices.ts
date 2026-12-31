@@ -83,6 +83,14 @@ export const GLOBAL_PRICES = {
   /** Requests a global Cloud Armor policy checks, per million (same page, same date). */
   cloudArmorMillionRequests: 0.75,
   /**
+   * Cloud CDN has no fixed charge: data it serves from its cache, per GiB, for the first 10 TiB a
+   * month to North America or Europe; filling its cache within North America or Europe, per GiB; and
+   * cache lookups, per 10,000 requests. Read 2026-12-31 from https://cloud.google.com/cdn/pricing.
+   */
+  cdnCacheEgressGib: 0.08,
+  cdnCacheFillGib: 0.01,
+  cdnTenThousandLookups: 0.0075,
+  /**
    * Pub/Sub message delivery, per TiB, after the free allowance. A topic and its subscriptions have no
    * fixed charge. From https://cloud.google.com/pubsub/pricing.
    */
