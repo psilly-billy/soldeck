@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto';
 import {
   CDN_CLEAR_NO_LOAD_BALANCER, CDN_CLEAR_RATE_LIMITED, CERTIFICATE_DETAIL, certificateState, LoadBalancerError,
-  type CdnCachePort, type LoadBalancerDomain, type LoadBalancerObservation, type LoadBalancerPort, type LoadBalancerTarget,
+  type CdnCachePort, type CdnCacheNotCleared, type LoadBalancerDomain, type LoadBalancerObservation, type LoadBalancerPort, type LoadBalancerTarget,
 } from '@soldeck/core';
 import { GcpCredentialsError } from './gcp-user-credentials';
 import { GcpUserTokenProvider, type GcpOpsAdapterOptions } from './gcp-token-provider';
@@ -99,31 +99,44 @@ export class GcpLoadBalancerAdapter implements LoadBalancerPort, CdnCachePort {
    * (https://cloud.google.com/compute/docs/reference/rest/v1/urlMaps/invalidateCache). Google takes
    * one host per request, and leaving the host out would clear every domain of the environment. Sent
    * once each: a second invalidation does no harm but counts against Google's limit per minute.
+   * Each host is answered on its own, so a refusal for one never hides that the others were cleared;
+   * only when none was cleared does it fail, with Google's reason for the first.
    */
-  async clearCache(target: LoadBalancerTarget, hosts: readonly string[]): Promise<void> {
+  async clearCache(target: LoadBalancerTarget, hosts: readonly string[]): Promise<{ notCleared: CdnCacheNotCleared[] }> {
     const token = await this.token(target.projectId);
     const url = `https://compute.googleapis.com/compute/v1/projects/${encodeURIComponent(target.projectId)}/global/urlMaps/`
       + `${encodeURIComponent(loadBalancerUrlMapName(target))}/invalidateCache`;
-    await Promise.all(hosts.map(async host => {
-      let response: Response;
-      try {
-        response = await googleFetch(this.fetchImpl, url, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'Content-Type': 'application/json' },
-          body: JSON.stringify({ host, path: '/*' }),
-        }, { timeoutMs: this.requestTimeoutMs });
-      } catch {
-        throw new LoadBalancerError('provider_failure', 'Could not reach Google Cloud to clear the cache.');
-      }
-      if (response.ok) return;
-      const payload = await readGoogleError(response);
-      if (response.status === 404) throw new LoadBalancerError('conflict', CDN_CLEAR_NO_LOAD_BALANCER);
-      if (response.status === 429 || isRateLimitPayload(payload)) throw new LoadBalancerError('rate_limited', CDN_CLEAR_RATE_LIMITED);
-      const explained = response.status === 401 || response.status === 403 ? explainGoogleRefusal(response.status, payload) : null;
-      if (explained) throw new LoadBalancerError('forbidden', explained.message);
-      if (isTransientAnswer(response.status, payload)) throw new LoadBalancerError('unavailable', 'Google Cloud is briefly unavailable. Try again in a minute.');
-      throw new LoadBalancerError('provider_failure', 'Google Cloud did not clear the cache.');
-    }));
+    const answers = await Promise.allSettled(hosts.map(host => this.clearHost(token, url, host)));
+    const refused = hosts.flatMap((host, index) => {
+      const answer = answers[index]!;
+      if (answer.status === 'fulfilled') return [];
+      const error = answer.reason instanceof LoadBalancerError ? answer.reason
+        : new LoadBalancerError('provider_failure', 'Google Cloud did not clear the cache.');
+      return [{ host, error }];
+    });
+    if (refused.length && refused.length === hosts.length) throw refused[0]!.error;
+    return { notCleared: refused.map(({ host, error }) => ({ host, code: error.code, message: error.message })) };
+  }
+
+  private async clearHost(token: string, url: string, host: string): Promise<void> {
+    let response: Response;
+    try {
+      response = await googleFetch(this.fetchImpl, url, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ host, path: '/*' }),
+      }, { timeoutMs: this.requestTimeoutMs });
+    } catch {
+      throw new LoadBalancerError('provider_failure', 'Could not reach Google Cloud to clear the cache.');
+    }
+    if (response.ok) return;
+    const payload = await readGoogleError(response);
+    if (response.status === 404) throw new LoadBalancerError('conflict', CDN_CLEAR_NO_LOAD_BALANCER);
+    if (response.status === 429 || isRateLimitPayload(payload)) throw new LoadBalancerError('rate_limited', CDN_CLEAR_RATE_LIMITED);
+    const explained = response.status === 401 || response.status === 403 ? explainGoogleRefusal(response.status, payload) : null;
+    if (explained) throw new LoadBalancerError('forbidden', explained.message);
+    if (isTransientAnswer(response.status, payload)) throw new LoadBalancerError('unavailable', 'Google Cloud is briefly unavailable. Try again in a minute.');
+    throw new LoadBalancerError('provider_failure', 'Google Cloud did not clear the cache.');
   }
 
   async read(target: LoadBalancerTarget, domains: readonly string[]): Promise<LoadBalancerObservation> {

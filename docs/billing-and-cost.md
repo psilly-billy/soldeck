@@ -16,10 +16,11 @@ The forms for a database, a service and a deploy from an image, the blueprint la
 | Resource | What the estimate counts |
 |---|---|
 | Cloud SQL database | Machine size, storage, Regional HA (about twice zonal), and each read replica in its own region. With automatic storage increases, also the growth limit and what the disk costs at that size, or that it has no limit. Point-in-time recovery adds no fixed charge, and the estimate says so. |
-| Cloud Run service | Each minimum instance above 0, kept warm all month at Google's idle price. With **CPU always allocated**, each minimum instance is kept running all month at Google's instance-based price instead (for 1 vCPU and 2Gi: about $58 a month in Tier 1 regions, about $69 in Tier 2). With 0 minimum instances: "charged by use". When a service has domains on the environment's load balancer, the load balancer's fixed charge (about $18 a month for the project's first 5 forwarding rules) is counted once. When a service has domain firewall rules, Soldeck adds its Cloud Armor security policy (about $5 a month) and each rule (about $1 a month, including the default rule and any rate-limit catch-all rule); requests checked are charged by use (about $0.75 per million, no free allowance). Caching on its domains (Cloud CDN) adds no fixed monthly charge and is charged by use (about $0.08 per GB served from the cache, $0.01 per GB copied into it, and $0.0075 per 10,000 cache lookups). When an environment has an Internal service with callers, Soldeck creates one private Cloud DNS zone for `run.app` (about $0.20 a month). |
+| Cloud Run service | Each minimum instance above 0, kept warm all month at Google's idle price. With **CPU always allocated**, each minimum instance is kept running all month at Google's instance-based price instead (for 1 vCPU and 2Gi: about $58 a month in Tier 1 regions, about $69 in Tier 2). With 0 minimum instances: "charged by use". When a service has domains on the environment's load balancer, the load balancer's fixed charge (about $18 a month covers the project's first 5 forwarding rules; Soldeck uses 2 per environment with domains, so up to 2 environments share that $18, a 3rd adds 1 extra rule at about $7 a month, and each further environment adds 2 rules at about $15 a month) is counted once. When a service has domain firewall rules, Soldeck adds its Cloud Armor security policy (about $5 a month) and each rule (about $1 a month, including the default rule and any rate-limit catch-all rule); requests checked are charged by use (about $0.75 per million, no free allowance). Caching on its domains (Cloud CDN) adds no fixed monthly charge and is charged by use (about $0.08 per GB served from the cache, $0.01 per GB copied into it, and $0.0075 per 10,000 cache lookups). When an environment has an Internal service with callers, Soldeck creates one private Cloud DNS zone for `run.app` (about $0.20 a month). |
 | Job with a schedule | The Cloud Scheduler job, $0.10 a month (the first 3 in a billing account are free). |
 | Secret with a value | About $0.06 a month per version (the first 6 are free). |
 | Bucket, job without a schedule | "charged by use". |
+| Pub/Sub topic | "charged by use" (first 10 GB of message data a month free per billing account, then about $40 per TB). |
 | Alert or uptime check | Alerts are free today. An uptime check runs about 130,000 times a month (1 million runs a month free per project, about 7 checks, then $0.30 per 1,000 runs); from September 2027 at the earliest Google plans to charge $0.35 a month for each non-uptime alert. See [Google Cloud Monitoring pricing](https://cloud.google.com/stackdriver/pricing) and [Alerts and uptime checks](alerts.md). |
 
 When you edit something, the form shows the cost now and after. The change preview lists each resource whose fixed charge changes, before and after, the environment's total before and after, and every database whose storage grows without a limit.
@@ -44,9 +45,11 @@ For API clients this is the `high_cost` warning: HTTP `409` with code `confirmat
 
 Choose **Run cost scan** to scan the project for billable resources, estimate monthly spend, and flag anything Soldeck does not track or that was changed outside Soldeck.
 
+The scan counts fixed monthly charges for **databases** and **services with always-on minimum instances** only. It does not count load balancers, firewall rules or DNS zones (those appear in the forms and change previews instead).
+
 The result shows four figures:
 
-- **Estimated monthly**: the total of fixed monthly charges, in US dollars. What you use is charged on top ("Fixed charges. Use is extra.").
+- **Estimated monthly**: the total of fixed monthly charges counted by the scan (databases and always-on minimum instances), in US dollars. What you use, and resources the scan does not price (load balancers, firewall rules, DNS), are extra ("Fixed charges. Use is extra.").
 - **Billable**: how many resources count towards the total.
 - **Untracked or changed**: resources Soldeck does not track, or that differ from what Soldeck recorded.
 - **Last scan**: when the scan ran.

@@ -17,11 +17,12 @@
 import type { ProtectionTier } from './applications';
 import type { DatabaseDeletionBackup } from './database-deletion';
 import type { OverridableWarning } from './overrides';
+import { ALERT_DELETE_PERMISSION, TOPIC_DELETE_PERMISSION } from './gcp-permissions';
 
 export type ApplicationDeletionStatus = 'running' | 'incomplete' | 'cancelled' | 'completed';
 
 /** What one line of the list is. A schedule belongs to its job and is deleted with it. */
-export type ApplicationDeletionItemKind = 'service' | 'job' | 'schedule' | 'database' | 'bucket' | 'secret';
+export type ApplicationDeletionItemKind = 'service' | 'job' | 'schedule' | 'database' | 'bucket' | 'secret' | 'topic' | 'alert';
 
 export const APPLICATION_DELETION_KIND_LABELS: Record<ApplicationDeletionItemKind, { one: string; many: string }> = {
   service: { one: 'service', many: 'services' },
@@ -30,10 +31,34 @@ export const APPLICATION_DELETION_KIND_LABELS: Record<ApplicationDeletionItemKin
   database: { one: 'database', many: 'databases' },
   bucket: { one: 'bucket', many: 'buckets' },
   secret: { one: 'secret', many: 'secrets' },
+  topic: { one: 'topic', many: 'topics' },
+  alert: { one: 'alert', many: 'alerts' },
 };
 
 export const APPLICATION_DELETION_KIND_ORDER: readonly ApplicationDeletionItemKind[] =
-  ['service', 'job', 'schedule', 'database', 'bucket', 'secret'];
+  ['service', 'job', 'schedule', 'database', 'bucket', 'secret', 'topic', 'alert'];
+
+/**
+ * What goes from Google Cloud with the listed resources Soldeck created in one environment, apart
+ * from its records. `domains` and `firewall`: whether one of its services answers on domains, or has
+ * firewall rules for them.
+ */
+export function deletedWithResources(kinds: readonly ApplicationDeletionItemKind[], has: { domains: boolean; firewall: boolean }): string[] {
+  return [
+    ...(kinds.includes('service') || kinds.includes('job') ? [
+      'The service accounts Soldeck created for these services and jobs',
+      'The container images built for them',
+      'The uploaded source archives of their builds',
+    ] : []),
+    // A database gets a private address on a network Soldeck creates for the environment.
+    ...(kinds.includes('database') ? ['The private network Soldeck created for its databases'] : []),
+    // The services' domains are served by one load balancer per environment (main.tf); it goes with them.
+    ...(has.domains ? ['The load balancer that serves their domains, with its address, certificates and caching'] : []),
+    ...(has.firewall ? ['The firewall rules of their domains'] : []),
+    ...(kinds.includes('topic') ? ['The subscriptions of their topics'] : []),
+    ...(kinds.includes('alert') ? ['The uptime checks and email notification channels of their alerts'] : []),
+  ];
+}
 
 /**
  * - `waiting`: not started yet;
@@ -212,6 +237,8 @@ export const APPLICATION_DELETION_PERMISSIONS: Record<ApplicationDeletionItemKin
   database: 'cloudsql.instances.delete',
   bucket: 'storage.buckets.delete',
   secret: 'secretmanager.secrets.delete',
+  topic: TOPIC_DELETE_PERMISSION,
+  alert: ALERT_DELETE_PERMISSION,
 };
 
 /** Shared project things an Application deletion never touches, with the reason shown in the dialog. */

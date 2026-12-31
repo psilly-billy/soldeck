@@ -250,12 +250,14 @@ export function AgentProposalsSection({
   const [showingAll, setShowingAll] = useState<ReadonlySet<string>>(new Set());
   // Proposals the person saved a change from on this page: their own save made them differ from the service.
   const usedIds = useRef(new Set<string>());
+  // Proposals the person dismissed on this page: a list request already in flight must not bring them back.
+  const dismissedIds = useRef(new Set<string>());
 
-  /** Shows a list read from the server, except the proposals the person already used here. */
+  /** Shows a list read from the server, except proposals already used or dismissed here. */
   const showCards = useCallback((cards: ProposalCard[]) => {
     setProposals(current => [
-      ...cards.filter(card => !usedIds.current.has(card.id)),
-      ...current.filter(card => usedIds.current.has(card.id)),
+      ...cards.filter(card => !usedIds.current.has(card.id) && !dismissedIds.current.has(card.id)),
+      ...current.filter(card => usedIds.current.has(card.id) && !dismissedIds.current.has(card.id)),
     ].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
   }, []);
 
@@ -343,9 +345,11 @@ export function AgentProposalsSection({
         `/api/agent-proposals/${encodeURIComponent(proposal.id)}/dismiss`,
         { method: 'POST' },
       );
+      dismissedIds.current.add(proposal.id);
       removeProposal(proposal.id);
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
+        dismissedIds.current.add(proposal.id);
         removeProposal(proposal.id);
         return;
       }

@@ -273,7 +273,7 @@ describe('ServiceDetail UI (PR 1)', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText('All ingress (internet + internal)')).toBeTruthy();
+      expect(screen.getByText('Internet and internal')).toBeTruthy();
     });
     // Which revision serves, and that the newest one (the latest settings) is among them.
     expect(screen.getByTestId('serving-settings').textContent).toBe(
@@ -394,7 +394,7 @@ describe('ServiceDetail UI (PR 1)', () => {
     expect(screen.getByText('Access unknown')).toBeTruthy();
     // Plain words instead of "Structural edits are blocked".
     expect(screen.getByText(/Soldeck can't change its configuration/)).toBeTruthy();
-    expect(screen.getByText('Internal only')).toBeTruthy();
+    expect(screen.getByText('Internal')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('tab', { name: /Logs/i }));
     await waitFor(() => {

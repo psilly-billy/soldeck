@@ -6,7 +6,7 @@
  * turns it on from these settings.
  */
 import { InvalidManagedResource, type ServiceSpec } from './managed-resources';
-import type { LoadBalancerTarget } from './load-balancer-domains';
+import type { LoadBalancerErrorCode, LoadBalancerTarget } from './load-balancer-domains';
 
 /**
  * What Google caches.
@@ -84,17 +84,40 @@ export function cdnSummary(cdn: ServiceCdn): string {
  */
 export const CDN_CLEAR_PERMISSION = 'compute.urlMaps.invalidateCache';
 
+/** A domain whose cached copies Google did not drop, with Google's reason in plain words. */
+export interface CdnCacheNotCleared {
+  host: string;
+  code: LoadBalancerErrorCode;
+  message: string;
+}
+
 /** Clears what Google has cached for some domains of the environment's load balancer. */
 export interface CdnCachePort {
-  /** Asks Google to drop every cached copy of every path of each of `hosts`. Resolves once Google accepted each request. */
-  clearCache(target: LoadBalancerTarget, hosts: readonly string[]): Promise<void>;
+  /**
+   * Asks Google to drop every cached copy of every path of each of `hosts`, one request per host.
+   * Resolves once Google accepted at least one, naming the hosts it did not accept; rejects with
+   * Google's reason when it accepted none.
+   */
+  clearCache(target: LoadBalancerTarget, hosts: readonly string[]): Promise<{ notCleared: CdnCacheNotCleared[] }>;
 }
 
 /** What `POST /api/services/managed/{id}/cache-clear` answers. */
 export interface CdnCacheClearResponse {
-  /** The domains whose cached copies Google was asked to drop. */
+  /** The domains whose cached copies Google accepted to drop. */
   hosts: string[];
   requestedAt: string;
+  /** Only when Google dropped the copies of some domains and not of others: those it did not, with why. */
+  notCleared?: CdnCacheNotCleared[];
+  /** With `notCleared`: one sentence naming the domains that were cleared and those that were not. */
+  message?: string;
+}
+
+/** The sentence when Google cleared the cache of some domains and not of others. */
+export function cdnClearPartlyMessage(cleared: readonly string[], notCleared: readonly CdnCacheNotCleared[]): string {
+  const list = (names: readonly string[]) => names.length <= 1 ? names.join('')
+    : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  const reasons = [...new Set(notCleared.map(entry => entry.message))].join(' ');
+  return `Google is dropping the cached copies of ${list(cleared)}, but not of ${list(notCleared.map(entry => entry.host))}. ${reasons}`;
 }
 
 /** The message when a service has no caching that a finished change turned on. */
@@ -104,7 +127,7 @@ export const CDN_CLEAR_NOT_CACHED = 'Caching is not on for this service\'s domai
 /** The message when Soldeck is disconnected from the service's project. */
 export const CDN_CLEAR_DISCONNECTED = 'Soldeck is disconnected from this service\'s project. Reconnect the project to clear its cache.';
 
-/** The message when Google refuses more invalidations for now (it allows a few hundred a minute in a project). */
+/** The message when Google refuses more invalidations for now (it limits how many a project may ask for in a minute). */
 export const CDN_CLEAR_RATE_LIMITED = 'Google is already clearing many cached copies in this project. Try again in a minute.';
 
 /** The message when Google has no load balancer routing for the environment. */

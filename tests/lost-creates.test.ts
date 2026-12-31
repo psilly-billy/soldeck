@@ -169,7 +169,8 @@ describe('a resource with this environment\'s labels that the apply did not make
       const id = (change as { type: string }).type === 'google_service_account'
         ? `projects/example-project/serviceAccounts/${after.account_id}@example-project.iam.gserviceaccount.com`
         : (change as { type: string }).type === 'google_storage_bucket' ? `example-project/${after.name}`
-          : `projects/example-project/instances/${after.name}`;
+          : (change as { type: string }).type === 'google_pubsub_topic' ? `projects/example-project/topics/${after.name}`
+            : `projects/example-project/instances/${after.name}`;
       const { run, calls } = fakeRun(cwd, { [id]: live });
       const found = await adoptLostCreates(run, block(cwd),
         { format_version: '1.2', planned_values: {}, resource_changes: [change] } as never,
@@ -244,6 +245,16 @@ describe('a resource with this environment\'s labels that the apply did not make
     const { found, imports } = await look({ account_id: 'soldeck-web-1234', description, unique_id: '1' }, {}, create);
     expect(imports).toEqual([]);
     expect(found.unproven).toEqual(['create soldeck-web-1234']);
+  });
+
+  it('a topic is looked up and named, never taken over: Google gives no creation time for it', async () => {
+    const create = { address: 'google_pubsub_topic.topics["orders"]', mode: 'managed', type: 'google_pubsub_topic',
+      change: { actions: ['create'], after: { name: 'orders', labels: { ...ours, 'soldeck-install': INSTALL } } } };
+    const mine = await look({ name: 'orders', labels: {}, effective_labels: { ...ours, 'soldeck-install': INSTALL } }, {}, create);
+    expect(mine.imports).toEqual([]);
+    expect(mine.found.unproven).toEqual(['create orders']);
+    const other = await look({ name: 'orders', labels: {}, effective_labels: { ...ours, 'soldeck-env': 'env-2' } }, {}, create);
+    expect(other.found.foreign).toEqual(['create orders']);
   });
 
   it('a deletion says the resource it left alone stays in Google Cloud', () => {

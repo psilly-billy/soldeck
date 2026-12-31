@@ -67,6 +67,7 @@ The secret page, its **Resources** row and its **Overview** show the name each w
 
 - **Permission**: each bound workload's runtime service account gets `roles/secretmanager.secretAccessor` on that secret only.
 - **Environment variable**: once the secret has a value, Soldeck mounts the recorded version into each bound workload as a variable. A secret with no value is not injected until you set one and apply the change.
+- **When a bound service or job is deleted**: deleting a service or job also removes it from the secrets it was attached to (along with any custom variable name chosen for it), so a new service or job with the same name gets nothing until you attach it again.
 
 ### Default variable names
 

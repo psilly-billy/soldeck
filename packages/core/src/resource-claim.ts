@@ -43,7 +43,7 @@ export const CLAIM_UNSUPPORTED_TYPE_REFUSAL =
 /** The live check found a records copy of the label's environment: rebuild it instead. */
 export const CLAIM_RECORDS_COPY_REFUSAL =
   'Soldeck\'s records bucket has a copy of this resource\'s environment, so rebuild that whole environment instead of claiming one resource: ' +
-  `use ${REBUILD_LOCATION_TEXT}. A claim would leave this resource owned by two OpenTofu states. It was not claimed.`;
+  `use ${REBUILD_LOCATION_TEXT}. Claiming one resource would leave it tracked in two sets of Soldeck records. It was not claimed.`;
 export const CLAIM_NOT_ORPHAN_REFUSAL =
   'Only a resource marked "Managed by another Soldeck install" can be claimed. Use Adopt for other resources.';
 export const CLAIM_NAME_MISMATCH_REFUSAL = 'Type the resource\'s exact name to claim it.';

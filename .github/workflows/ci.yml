@@ -171,9 +171,9 @@ jobs:
     if: needs.gate.outputs.run == 'true'
     # A fixed image rather than windows-latest, so a new image cannot change the result unseen.
     runs-on: windows-2025
-    # `pnpm test` keeps about 2,800 seconds of worker time busy in all; a 4-processor runner runs two
-    # files at a time, so the tests alone take about 25 to 50 minutes depending on the runner's speed,
-    # plus about 10 for PostgreSQL, install, typecheck and build. 75 leaves room without hiding a hang.
+    # The tests alone take about 10 minutes on a usual runner, plus a few for PostgreSQL, install,
+    # typecheck and build. A slow runner has taken several times that, so 75 leaves room without
+    # hiding a hang.
     timeout-minutes: 75
     defaults:
       run:

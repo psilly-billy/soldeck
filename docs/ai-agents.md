@@ -176,7 +176,7 @@ Every agent key sees nine MCP tools at `POST <address>/api/agent/mcp`:
 | Tool | What it does |
 |---|---|
 | `list_environments` | Lists the key's project, applications and environments (id, name, Standard or Protected, status, resource count). |
-| `get_environment` | Lists managed services, jobs, databases, buckets and secrets in one environment with their main settings. Secrets appear by name only; variable values appear only if **May read variable values** was ticked. |
+| `get_environment` | Lists managed services, jobs, databases, buckets, secrets and alerts in one environment with their main settings (Pub/Sub topics are not included). Secrets appear by name only; alerts show what they watch without their email addresses; variable values appear only if **May read variable values** was ticked. |
 | `get_service_logs` | Reads 1 to 200 recent log lines of one Cloud Run service (1 to 24 hours back; `all`, `warnings` or `errors`). Works only if **May read logs** was ticked. |
 | `propose_service` | Leaves a proposal for a new Cloud Run service or new settings for an existing one. Changes nothing and reserves nothing. |
 | `propose_image` | Leaves a proposal to deploy another container image to an existing service. Deploys nothing. |
@@ -188,7 +188,7 @@ Every agent key sees nine MCP tools at `POST <address>/api/agent/mcp`:
 ### What an agent can never read
 
 - Secret values (secrets appear by name only), database passwords, Soldeck's access key, other agent keys or approval tokens.
-- Your Google account's email address (replaced with `you` everywhere in tool answers, log lines included).
+- Your Google account's email address (replaced with `you` everywhere in tool answers, log lines included) and the email addresses alerts send to.
 - Other Google Cloud projects (ids from other projects answer the same as missing ones).
 - OpenTofu change previews (plan text), failed change error text, Activity entries, container images or job commands and arguments.
 - Plain variable values or service logs, unless you ticked those options for that key.

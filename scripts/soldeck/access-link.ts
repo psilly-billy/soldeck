@@ -5,7 +5,8 @@
 //
 //   pnpm access-link            a fresh link (works once, for 10 minutes)
 //   pnpm access-link --cookie   the Cookie header for command-line use, for example
-//                               curl -H "Cookie: $(pnpm --silent access-link --cookie)" http://127.0.0.1:3000/api/health
+//                               { printf 'Cookie: '; pnpm --silent access-link --cookie; } | curl -H @- http://127.0.0.1:3000/api/health
+//                               (on standard input, so the key is never on a command line other users can read)
 //   pnpm access-link --reset    replaces the key: every browser must be linked again
 //   --port <port>               the web port, when it is not SOLDECK_WEB_PORT (default 3000)
 import { loadRootEnv } from './env.mjs';

@@ -317,6 +317,35 @@ describe('Deleting an Application removes everything it has in Google Cloud, the
     });
   }, 90_000);
 
+  it('lists topics, alerts, the load balancer and firewall rules among what goes', async () => {
+    const app = await addApplication('Events');
+    const dev = await addEnvironment(app.id, 'dev', projectOne.id);
+    await addResource(dev.id, 'service', 'web', { domains: ['shop.example.com'], firewall: { allow: [] } });
+    await addResource(dev.id, 'topic', 'orders');
+    await addResource(dev.id, 'alert', 'web-down');
+    const seen = await preview(app.id);
+    const [devPreview] = seen.environments;
+    expect(devPreview.groups).toEqual([
+      { kind: 'service', count: 1, names: ['web'] },
+      { kind: 'topic', count: 1, names: ['orders'] },
+      { kind: 'alert', count: 1, names: ['web-down'] },
+    ]);
+    expect(devPreview.requiredPermissions).toEqual(['run.services.delete', 'pubsub.topics.delete', 'monitoring.alertPolicies.delete']);
+    expect(devPreview.alsoDeleted).toEqual([
+      'The service accounts Soldeck created for these services and jobs',
+      'The container images built for them',
+      'The uploaded source archives of their builds',
+      'The load balancer that serves their domains, with its address, certificates and caching',
+      'The firewall rules of their domains',
+      'The subscriptions of their topics',
+      'The uptime checks and email notification channels of their alerts',
+      "Soldeck's records of dev in the project's records bucket",
+    ]);
+    expect(seen.totals).toEqual({ environments: 1, resources: 3, byKind: { service: 1, topic: 1, alert: 1 } });
+    expect(seen.warnings[0].message).toBe(`Deleting ${app.name} deletes 1 service, 1 topic and 1 alert from Google Cloud, `
+      + 'then removes the application and its 1 environment from Soldeck. It cannot be undone.');
+  });
+
   it('deletes an application with nothing in Google Cloud after a simple confirmation, with no typed name', async () => {
     const app = await addApplication('Empty');
     await addEnvironment(app.id, 'dev', projectOne.id);

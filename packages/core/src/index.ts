@@ -137,6 +137,7 @@ export * from './resource-claim';
 export * from './overrides';
 export * from './waiting-for-change';
 export * from './gcp-permissions';
+export * from './engine-permissions';
 export * from './project-creation';
 export * from './project-deletion';
 export * from './image-cleanup';

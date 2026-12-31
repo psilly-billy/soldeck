@@ -13,7 +13,7 @@ import type { PgBoss } from 'pg-boss';
 import type { ActorContext } from '../../core/src/actor';
 import {
   APPLICATION_DELETION_KEPT, APPLICATION_DELETION_KIND_ORDER, APPLICATION_DELETION_PERMISSIONS, ApplicationDeletionError,
-  describeDeletionCounts, parseApplicationDeletionRequest, summarizeDeletionRun,
+  deletedWithResources, describeDeletionCounts, parseApplicationDeletionRequest, summarizeDeletionRun,
   type ApplicationDeletionEnvironment, type ApplicationDeletionItem, type ApplicationDeletionItemKind,
   type ApplicationDeletionPreview, type ApplicationDeletionPreviewEnvironment, type ApplicationDeletionRun,
   type ApplicationDeletionStatus, type BucketContents,
@@ -58,11 +58,13 @@ export interface ApplicationDeletionDependencies {
 
 interface ScopeResource {
   id: string;
-  resourceType: 'service' | 'job' | 'database' | 'bucket' | 'secret';
+  resourceType: Exclude<ApplicationDeletionItemKind, 'schedule'>;
   name: string;
   adopted: boolean;
   deletionProtected: boolean;
   hasSchedule: boolean;
+  hasDomains: boolean;
+  hasFirewall: boolean;
 }
 
 interface ScopeEnvironment {
@@ -207,7 +209,9 @@ async function loadScope(
       mr.id, mr.environment_id AS "environmentId", mr.resource_type AS "resourceType", mr.name,
       mr.adoption IS NOT NULL AS adopted,
       coalesce(mr.applied_spec->'deletionProtection' = 'true'::jsonb, false) AS "deletionProtected",
-      (mr.resource_type = 'job' AND mr.applied_spec->>'schedule' IS NOT NULL) AS "hasSchedule"
+      (mr.resource_type = 'job' AND mr.applied_spec->>'schedule' IS NOT NULL) AS "hasSchedule",
+      (mr.resource_type = 'service' AND jsonb_typeof(mr.applied_spec->'domains') = 'array' AND mr.applied_spec->'domains' <> '[]') AS "hasDomains",
+      (mr.resource_type = 'service' AND jsonb_typeof(mr.applied_spec->'firewall') = 'object') AS "hasFirewall"
     FROM managed_resources mr
     WHERE mr.organization_id = $1 AND mr.environment_id = ANY($2::uuid[])
       AND ((${LIVE_MANAGED}) OR (${LIVE_ADOPTED}))
@@ -304,7 +308,7 @@ function previewEnvironment(environment: ScopeEnvironment): ApplicationDeletionP
     const names = items.filter(item => item.kind === kind).map(item => item.name);
     return names.length ? [{ kind, count: names.length, names }] : [];
   });
-  const workloads = items.some(item => item.kind === 'service' || item.kind === 'job');
+  const managed = environment.resources.filter(resource => !resource.adopted);
   return {
     id: environment.id, name: environment.name, protectionTier: environment.protectionTier,
     cloudTargetId: environment.cloudTargetId, projectId: environment.projectId, projectName: environment.projectName,
@@ -314,13 +318,8 @@ function previewEnvironment(environment: ScopeEnvironment): ApplicationDeletionP
       note: `Soldeck did not create ${adopted.length === 1 ? 'it' : 'them'}. ${adopted.length === 1 ? 'It is' : 'They are'} deleted from Google Cloud too.`,
     } : null,
     alsoDeleted: environment.hasCloudResources ? [
-      ...(workloads ? [
-        'The service accounts Soldeck created for these services and jobs',
-        'The container images built for them',
-        'The uploaded source archives of their builds',
-      ] : []),
-      // A database gets a private address on a network Soldeck creates for the environment.
-      ...(items.some(item => item.kind === 'database') ? ['The private network Soldeck created for its databases'] : []),
+      ...deletedWithResources(items.map(item => item.kind),
+        { domains: managed.some(resource => resource.hasDomains), firewall: managed.some(resource => resource.hasFirewall) }),
       `Soldeck's records of ${environment.name} in the project's records bucket`,
     ] : [],
     // Deleting a database Soldeck created also removes the private service connection of the

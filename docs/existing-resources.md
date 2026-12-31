@@ -85,7 +85,7 @@ If the other install is gone for good, you can take over one of its Cloud Run se
 
 Claiming imports the service like **Adopt into Soldeck** and changes nothing in Google Cloud. If the records bucket has a copy of that environment, rebuild the whole environment instead; the claim is then refused (see [Rebuild an environment from its records copy](rebuild-from-records.md)).
 
-The same button also appears for a resource labelled with **this** install's id whose environment is not recorded in this install. If the target environment itself came from another install's database, Soldeck asks you to confirm first, like any other change there. Only Cloud Run services can be claimed, because only they can be adopted. A database, bucket, secret or job can be managed again only with its whole environment, through **Rebuild this environment here**; without a records copy, manage it in the Google Cloud console.
+The same button also appears for a resource labelled with **this** install's id whose environment is not recorded in this install. If the target environment itself came from another install's database, Soldeck asks you to confirm first, like any other change there. Only Cloud Run services can be claimed, because only they can be adopted. A database, bucket, secret, job, Pub/Sub topic or alert can be managed again only with its whole environment, through **Rebuild this environment here**; without a records copy, manage it in the Google Cloud console.
 
 **When it is safe.** Claim a resource only when the install that created it will never run again. If that install is still running, both installs will try to control the same resource (two OpenTofu states would own it) and one can destroy what the other runs.
 

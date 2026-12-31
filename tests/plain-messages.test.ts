@@ -82,6 +82,17 @@ describe('plainMessage', () => {
     expect(plainMessage('Something new happened. Create a fresh plan.')).toBe('Something new happened. Start the change again.');
   });
 
+  it('maps legacy recovery sentences cleanly without broken grammar', () => {
+    const unknown = plainMessage('The OpenTofu state of this environment holds resources this records copy does not know: Cloud Storage bucket uploads.');
+    expect(unknown).toBe("Soldeck's records of this environment hold resources this records copy does not know: Cloud Storage bucket uploads.");
+    expect(unknown).not.toContain("The Soldeck's");
+    expect(plainMessage(unknown)).toBe(unknown);
+
+    const bucketMismatch = plainMessage("This environment's OpenTofu state is in gs://old-bucket, but this install keeps this project's records in gs://new-bucket. Soldeck never moves state during a rebuild, so it rebuilt nothing.");
+    expect(bucketMismatch).toBe("Soldeck's records of this environment are in gs://old-bucket, but this install keeps this project's records in gs://new-bucket. Soldeck never moves its records during a rebuild, so it rebuilt nothing.");
+    expect(plainMessage(bucketMismatch)).toBe(bucketMismatch);
+  });
+
   it('passes unknown and raw Google errors through unchanged', () => {
     const google = 'googleapi: Error 409: The instance or operation is not in an appropriate state to handle the request., invalidState';
     expect(plainMessage(google)).toBe(google);

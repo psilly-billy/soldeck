@@ -87,7 +87,7 @@ What every blueprint uses:
 
 Good to know before choosing:
 
-- There is no WordPress blueprint: WordPress needs MySQL or MariaDB, and Soldeck creates PostgreSQL only.
+- There is no WordPress or MySQL blueprint: blueprints create PostgreSQL databases only (to create a MySQL database directly, choose **New resource → Database**).
 - "Scheduled ETL" refuses a prefix that starts with `goog` or contains `google`, because Google refuses bucket names like that.
 
 ### Parameters

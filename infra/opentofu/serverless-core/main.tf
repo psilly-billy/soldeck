@@ -849,6 +849,13 @@ resource "google_compute_region_network_endpoint_group" "lb" {
   cloud_run {
     service = google_cloud_run_v2_service.services[each.key].name
   }
+
+  lifecycle {
+    # Its backend (below) is made before it is deleted, and OpenTofu does the same for everything such
+    # a resource uses (this group, and through it its Cloud Run service). Said here so it is not hidden;
+    # the name comes from the service's id and never changes.
+    create_before_destroy = true
+  }
 }
 
 resource "google_compute_backend_service" "lb" {
@@ -864,14 +871,24 @@ resource "google_compute_backend_service" "lb" {
     group = google_compute_region_network_endpoint_group.lb[each.key].id
   }
 
+  lifecycle {
+    # Removing a service's domains (or the service) takes its backend off the URL map and deletes it in
+    # one change. Google refuses to delete a backend the URL map still uses, and without this OpenTofu
+    # deletes it before it updates the URL map (as for the firewall policy, firewall.tf). The name
+    # comes from the service's id and never changes, so nothing is ever made twice.
+    create_before_destroy = true
+  }
+
   # Caching on the service's domains: the policy and why each value is what it is are in cdn.tf.
   dynamic "cdn_policy" {
     for_each = local.cdn_policies[each.key]
     content {
-      cache_mode  = cdn_policy.value.cache_mode
-      default_ttl = cdn_policy.value.default_ttl
-      client_ttl  = cdn_policy.value.client_ttl
-      max_ttl     = cdn_policy.value.max_ttl
+      cache_mode        = cdn_policy.value.cache_mode
+      default_ttl       = cdn_policy.value.default_ttl
+      client_ttl        = cdn_policy.value.client_ttl
+      max_ttl           = cdn_policy.value.max_ttl
+      serve_while_stale = 0
+      negative_caching  = false
 
       cache_key_policy {
         include_host         = true
@@ -889,6 +906,14 @@ resource "google_compute_managed_ssl_certificate" "lb" {
 
   managed {
     domains = [each.key]
+  }
+
+  lifecycle {
+    # Removing one of several domains takes its certificate off the HTTPS proxy and deletes it in one
+    # change. Google refuses to delete a certificate the proxy still uses, and without this OpenTofu
+    # deletes it before it updates the proxy. The name comes from the domain, which a certificate
+    # never changes, so nothing is ever made twice.
+    create_before_destroy = true
   }
 }
 

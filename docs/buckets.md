@@ -25,6 +25,8 @@ Soldeck always turns on uniform bucket-level access and adds its own labels (`ma
 2. Save. Soldeck grants each one's runtime service account `roles/storage.objectUser` on this bucket only: read, create, update and delete files, with no project-wide storage access.
 3. Tell your app the bucket name: add it as a plain **Environment variable** on the service or job, or put it in a secret (see [Services](services.md#configuration-and-bindings) and [Secrets](secrets.md)). Soldeck does not set it for you.
 
+Deleting a bound service or job also removes it from the buckets it was attached to, so a new service or job with the same name gets nothing until you attach it again.
+
 ## Edit a managed bucket
 
 Open **Edit configuration** on the bucket page or in **Resources**. You can change **Storage class**, **Labels**, **Object versioning**, **Public access prevention**, the lifecycle rules and **Bound workloads**. The bucket is changed in place, never recreated.

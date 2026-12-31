@@ -36,7 +36,7 @@ The web app uses a Next.js version whose APIs may differ from earlier releases: 
 ## Tests
 
 ```sh
-pnpm test                               # all three groups below (25-50 minutes on 4 cores)
+pnpm test                               # all three groups below (about 7 minutes on Linux CI and 10 on Windows CI; varies by machine)
 pnpm test:unit                          # plain logic only: no browser page, no database (under a minute)
 pnpm test:ui                            # React components and pages in jsdom
 pnpm test:db                            # everything that needs PostgreSQL
@@ -54,9 +54,10 @@ pnpm build                              # typecheck, then the production web bui
 
 ### Continuous integration
 
-Every pull request and every push to `main` or `nightly` runs `.github/workflows/ci.yml` in four jobs (no Google credentials or secrets needed, so fork pull requests run all checks):
+Every pull request and every push to `main` or `nightly` runs `.github/workflows/ci.yml` as six checks from five job definitions (no Google credentials or secrets needed, so fork pull requests run all checks):
 
-- **Typecheck, build and test (Linux, Node 22 and 24):** `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint` (Node 24), production web build (started once to verify it answers), `pnpm test` against a PostgreSQL service container matching `docker-compose.yml`, and the browser smoke test (Node 24).
+- **Decide whether to check:** A fast gate job that skips duplicate runs when `nightly` is fast-forwarded to `main`'s already-checked commit after a promotion, and runs the remaining five checks on every pull request and every other push.
+- **Typecheck, build and test (Node 22 and Node 24 on Linux):** Two matrix runs (`Typecheck, build and test (Node 22)` and `Typecheck, build and test (Node 24)`): `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint` (Node 24), production web build (started once to verify it answers), `pnpm test` against a PostgreSQL service container matching `docker-compose.yml`, and the browser smoke test (Node 24).
 - **Typecheck, build and test on Windows (Node 24):** The same install, typecheck, build and `pnpm test`, using pinned EnterpriseDB PostgreSQL 16 binaries verified by `PG_VERSION` and `PG_SHA256`. Windows-only tests (`it.runIf(process.platform === 'win32')`), such as `tests/private-path-windows.test.ts`, run for real here.
 - **Dependency audit:** `pnpm audit --prod --audit-level high`. Fails on known high or critical advisories in runtime dependencies.
 - **OpenTofu modules:** `tofu fmt -check -recursive -diff infra/opentofu`, then `tofu init -backend=false -input=false -lockfile=readonly`, `tofu validate` and `tofu test` for `serverless-core` and `adopted-service` with OpenTofu 1.13.9.
@@ -181,7 +182,7 @@ Deletes without a typed-name confirmation require the `permanent_delete` overrid
 - Put each migration in `packages/db/src/migrations/NNN-short-name.ts`, following `047-install-id.ts`: take the advisory lock, check `soldeck_migrations` for the version, run the SQL and insert the version in one transaction.
 - Register it at the end of the migration list in `packages/db/src/index.ts` and bump `DATABASE_SCHEMA_VERSION` in `packages/db/src/schema-version.ts`. Update any tests or docs that name the current version.
 - Prefer additive changes (new tables, new nullable columns) and keep older stored rows readable. Never rewrite existing rows just to change UI copy.
-- A migration must upgrade every older schema. `tests/schema-upgrade.test.ts` checks that `DATABASE_SCHEMA_VERSION` matches the newest migration and verifies that a database from a newer version is refused before anything changes. The first public release shipped schema version 64, so that is the oldest schema an install can have: the first migration after it must add a test that upgrades a version-64 database. See [docs/upgrading.md](docs/upgrading.md) for the user upgrade flow.
+- A migration must upgrade every older schema. `tests/schema-upgrade.test.ts` checks that `DATABASE_SCHEMA_VERSION` matches the newest migration, upgrades a version-64 database (the oldest schema from the first public release) all the way to the current schema version, and verifies that a database from a newer version is refused before anything changes. See [docs/upgrading.md](docs/upgrading.md) for the user upgrade flow.
 
 ### Linting
 

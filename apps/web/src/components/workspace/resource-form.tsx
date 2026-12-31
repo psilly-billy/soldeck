@@ -4,6 +4,7 @@ import { useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react
 import { LoaderCircle, ShieldCheck, Workflow } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
+import { GatedButton } from '@/components/ui/gated-button';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import {
@@ -26,8 +27,12 @@ import {
 import {
   bucketEditRisks, jobEditRisks, sameManagedSpec, type EditRisk,
 } from '../../../../../packages/core/src/managed-edits';
+import { PROJECT_IAM_PERMISSION, savePermissions } from '../../../../../packages/core/src/engine-permissions';
+import { PRIVATE_DNS_ZONE_PERMISSION, PRIVATE_NETWORK_PERMISSIONS } from '../../../../../packages/core/src/gcp-permissions';
 import { serviceUrlEnvVarName } from '../../../../../packages/core/src/managed-resources';
-import { PRIVATE_CALLS_NOTE, serviceCallsArePrivate } from '../../../../../packages/core/src/private-service-calls';
+import {
+  PRIVATE_CALLS_NOTE, environmentHasPrivateServiceCalls, serviceCallsArePrivate,
+} from '../../../../../packages/core/src/private-service-calls';
 import { DEFAULT_SCHEDULE_TIME_ZONE, scheduleTimeZones } from '../../../../../packages/core/src/schedule-time-zones';
 import { databaseTiersIn } from '../../../../../packages/core/src/cloud-sql-tiers';
 import { useProjectAccess } from '@/components/project-access';
@@ -52,7 +57,7 @@ import { firewallGate, hasFirewallSettings, reconcileFirewallWithDomains } from 
 import { CdnSection } from '@/components/services/cdn-section';
 import { firewallCdnRefusal, reconcileCdn, type CdnClearedReason } from '@/components/services/cdn-model';
 import {
-  PUBLIC_ACCESS_STATEMENT, exposureFromSpec, publicExposureGate, turnsPublicOn,
+  PUBLIC_ACCESS_STATEMENT, PUBLIC_EXPOSURE_PERMISSION, exposureFromSpec, publicExposureGate, turnsPublicOn,
 } from '@/components/services/service-exposure';
 import { specList, specNumber, specText, storageClassLabel } from './resource-list';
 import { resolveBoundWorkloads } from './bound-workloads-model';
@@ -103,7 +108,8 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
     managed, external, environment, target, protectedEnvironment, locked, lockReason, saveResource, closeForm: closeWorkspaceForm, liveDatabaseStates,
   } = useWorkspace();
   const closeForm = onClose ?? closeWorkspaceForm;
-  const { gate } = useProjectAccess();
+  const { gate, access, loading: accessLoading } = useProjectAccess();
+  const checkingAccess = accessLoading && !access;
   const { kind, resource } = state;
   const { label } = RESOURCE_KINDS[kind];
   const editing = resource !== undefined;
@@ -172,8 +178,44 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
   }
   for (const caller of initialInvokers) if (!callers.has(caller)) callers.set(caller, { name: caller, kind: null });
   const callerOptions = [...callers.values()].sort((a, b) => a.name.localeCompare(b.name));
+  // Every applied resource of the environment Soldeck created (not released or adopted),
+  // so savePermissions knows whether the private network and private DNS zone already exist.
+  const appliedEnvironment = useMemo(
+    () => managed
+      .filter(item => !item.releasedAt && !item.adoption && item.appliedSpec != null)
+      .map(item => ({ resourceType: item.resourceType, spec: { ...item.appliedSpec, name: item.name } })),
+    [managed],
+  );
+  const envHasPrivateCalls = useMemo(() => environmentHasPrivateServiceCalls(appliedEnvironment), [appliedEnvironment]);
+  const envHasNetwork = useMemo(
+    () => envHasPrivateCalls || appliedEnvironment.some(item => item.resourceType === 'database'),
+    [appliedEnvironment, envHasPrivateCalls],
+  );
+  const draftSpec = useMemo(() => buildSpec(kind, values), [kind, values]);
+  const appliedSpec = resource?.managed?.appliedSpec;
+  const neededPermissions = useMemo(() => savePermissions({
+    kind,
+    spec: draftSpec,
+    applied: appliedSpec,
+    environment: appliedEnvironment,
+  }), [kind, draftSpec, appliedSpec, appliedEnvironment]);
+  const saveDeniedReason = neededPermissions.length > 0 ? gate(neededPermissions) : null;
+  const submitBlockedReason = (locked ? (lockReason ?? 'Changes are paused.') : null) ?? saveDeniedReason;
   // Allowing a service to call this one is an IAM grant on this service, as Public is.
-  const callersReason = publicExposureGate(gate);
+  // Giving an Internal service the environment's first private caller also creates the private
+  // DNS zone (and the private network if none exists yet). If callers are already selected (for
+  // example after switching from Authenticated to Internal), keep the field usable so they can
+  // be unchecked while Save stays gated by savePermissions.
+  const privateCallerExtraPermissions = kind === 'service' && values.exposure === 'internal' && !envHasPrivateCalls && values.invokers.length === 0
+    ? [PRIVATE_DNS_ZONE_PERMISSION, ...(envHasNetwork ? [] : [PRIVATE_NETWORK_PERMISSIONS[0]!])]
+    : [];
+  const callersReason = privateCallerExtraPermissions.length > 0
+    ? gate([PUBLIC_EXPOSURE_PERMISSION, ...privateCallerExtraPermissions])
+    : publicExposureGate(gate);
+  // Attaching a service or job to a database updates the project IAM policy. Keep existing
+  // bindings selectable so they can still be removed; Save stays gated by savePermissions when
+  // a new workload is ticked.
+  const databaseBindDeniedReason = kind === 'database' && !checkingAccess ? gate(PROJECT_IAM_PERMISSION) : null;
   // Services that call an Internal service reach it through the environment's private network.
   const privateCalls = kind === 'service' && serviceCallsArePrivate({
     ingress: values.exposure === 'internal' ? 'private' : 'public',
@@ -253,7 +295,7 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting || locked) return;
+    if (submitting || locked || (!checkingAccess && saveDeniedReason !== null)) return;
     if (managedTwin) {
       fail(`A ${label} named ${name} already exists in this Environment. Close this sheet and edit it instead.`);
       return;
@@ -786,7 +828,9 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
                 options={workloadOptions}
                 selected={values.boundWorkloads}
                 onChange={names => set('boundWorkloads', names)}
-                hint={BINDING_HINT[kind]}
+                hint={databaseBindDeniedReason
+                  ? <>{BINDING_HINT[kind]} <span data-testid="database-bind-denied">{databaseBindDeniedReason}</span></>
+                  : BINDING_HINT[kind]}
                 disabled={submitting}
               />
             )}
@@ -805,7 +849,7 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
 
           <CostEstimatePanel
             region={target.defaultRegion}
-            resources={[{ resourceType: kind, spec: { ...storedSpec, ...buildSpec(kind, values) } }]}
+            resources={[{ resourceType: kind, spec: { ...storedSpec, ...draftSpec } }]}
             before={editing && kind === 'database' && resource.managed?.appliedSpec ? [{ resourceType: kind, spec: resource.managed.appliedSpec }] : undefined}
           />
 
@@ -830,14 +874,22 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
                 : 'Soldeck prepares a preview of changes and applies it as soon as it is ready, unless it would undo something changed outside Soldeck: then it waits for you. Follow its progress on the Activity tab.'}
           </span>
         </p>
+        {!locked && !checkingAccess && saveDeniedReason && (
+          <p className="text-xs leading-relaxed text-muted-foreground" data-testid="save-permission-denied">
+            {saveDeniedReason}
+          </p>
+        )}
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Button type="button" variant="ghost" disabled={submitting} onClick={closeForm}>Cancel</Button>
-          <span title={locked ? lockReason ?? undefined : undefined} className={cn('inline-flex', locked && 'cursor-not-allowed')}>
-            <Button type="submit" disabled={submitting || locked} aria-busy={submitting || undefined}>
-              {submitting && <LoaderCircle className="animate-spin" aria-hidden="true" />}
-              {submitting ? 'Preparing preview…' : editing ? 'Save changes' : `Create ${label}`}
-            </Button>
-          </span>
+          <GatedButton
+            type="submit"
+            reason={submitBlockedReason}
+            disabled={submitting}
+            aria-busy={submitting || undefined}
+          >
+            {submitting && <LoaderCircle className="animate-spin" aria-hidden="true" />}
+            {submitting ? 'Preparing preview…' : editing ? 'Save changes' : `Create ${label}`}
+          </GatedButton>
         </div>
       </div>
     </form>

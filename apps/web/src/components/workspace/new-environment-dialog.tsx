@@ -16,7 +16,7 @@ export const TIERS: { value: ProtectionTier; title: string; description: string;
   {
     value: 'standard',
     title: 'Standard',
-    description: 'You choose below whether changes wait for you at their preview. No typed confirmations. Best for development and sandboxes.',
+    description: 'You choose below whether changes wait for you at their preview. Ordinary changes need no typed environment name; tearing down the environment still asks for its name. Best for development and sandboxes.',
     icon: Shield,
   },
   {

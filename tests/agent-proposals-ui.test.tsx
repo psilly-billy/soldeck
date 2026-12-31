@@ -385,7 +385,14 @@ describe('AgentProposalsSection', () => {
 
   test('dismiss posts to /api/agent-proposals/{id}/dismiss and removes the card', async () => {
     const proposal = makeEditProposal();
-    const requests = stubWorkspaceFetch({ proposals: [proposal] });
+    let dismissed = false;
+    const requests = stubWorkspaceFetch({
+      proposals: () => (dismissed ? [] : [proposal]),
+      onDismissPost: () => {
+        dismissed = true;
+        return Response.json({ ok: true });
+      },
+    });
 
     renderHarness();
 
@@ -394,6 +401,36 @@ describe('AgentProposalsSection', () => {
 
     await waitFor(() => expect(screen.queryByTestId('agent-proposal-card')).toBeNull());
     expect(requests.some(req => req.url === `/api/agent-proposals/${proposal.id}/dismiss` && req.method === 'POST')).toBe(true);
+  });
+
+  test('a list request already in flight when Dismiss is clicked does not bring the dismissed card back', async () => {
+    const proposal = makeEditProposal();
+    let listCalls = 0;
+    let releaseInFlightList: () => void = () => undefined;
+    const inFlightList = new Promise<void>(resolve => { releaseInFlightList = resolve; });
+    const requests = stubWorkspaceFetch({
+      proposals: async () => {
+        listCalls += 1;
+        if (listCalls === 1) return [proposal];
+        // Simulates a list read that started before Dismiss finished and still contains the proposal.
+        await inFlightList;
+        return [proposal];
+      },
+    });
+
+    renderHarness();
+
+    const card = await screen.findByTestId('agent-proposal-card');
+    // Wait until the workspace snapshot triggers the second (in-flight) proposals list request.
+    await waitFor(() => expect(requests.filter(req => req.url.endsWith('/agent-proposals')).length).toBeGreaterThanOrEqual(2));
+
+    fireEvent.click(within(card).getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(screen.queryByTestId('agent-proposal-card')).toBeNull());
+
+    // Now the stale in-flight list response arrives containing the dismissed proposal: it must stay gone.
+    releaseInFlightList();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(screen.queryByTestId('agent-proposal-card')).toBeNull();
   });
 
   test('stale card explains that the service changed, shows the rows, and offers only Dismiss', async () => {

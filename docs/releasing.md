@@ -10,7 +10,7 @@ Maintainer guide for cutting a Soldeck release, verifying the draft release, and
 
 ## Before you start
 
-- The repository secret `RELEASE_SIGNING_KEY` holds the private SSH key the workflow signs with, and [`.github/allowed_signers`](../.github/allowed_signers) lists the public keys Soldeck accepts. Both are set up once; see [Signing keys](#signing-keys).
+- The `release` environment secret `RELEASE_SIGNING_KEY` holds the private SSH key the workflow signs with, and [`.github/allowed_signers`](../.github/allowed_signers) lists the public keys Soldeck accepts. Both are set up once; see [Signing keys](#signing-keys).
 - Ensure your local `main` branch is clean and up to date with `origin/main`.
 - Confirm all intended changes are already on `main` and CI is green. Features get there through [a promotion of `nightly`](#promoting-nightly-to-main).
 
@@ -122,12 +122,13 @@ Before making the repository public, configure the following rulesets and reposi
 ### `main` branch ruleset
 
 - **Require a pull request before merging** (0 required approvals while there is a single maintainer; raise to 1+ when additional maintainers join).
-- **Require status checks to pass** (up to date before merging) for all five CI checks from `.github/workflows/ci.yml`:
-  1. `Typecheck, build and test (Node 22)`
-  2. `Typecheck, build and test (Node 24)`
-  3. `Typecheck, build and test on Windows (Node 24)`
-  4. `Dependency audit`
-  5. `OpenTofu modules`
+- **Require status checks to pass** (up to date before merging) for all six CI checks from `.github/workflows/ci.yml`:
+  1. `Decide whether to check` (the `gate` job: runs on every pull request so the five checks below always run before a merge, and skips duplicate runs only when `nightly` is moved to `main`'s already-checked commit)
+  2. `Typecheck, build and test (Node 22)`
+  3. `Typecheck, build and test (Node 24)`
+  4. `Typecheck, build and test on Windows (Node 24)`
+  5. `Dependency audit`
+  6. `OpenTofu modules`
 - **Require linear history** (pairs with squash-only merges).
 - **Block force pushes** and **block branch deletion**.
 - **No bypass actors** (even repository admins go through pull requests and CI).
@@ -135,7 +136,7 @@ Before making the repository public, configure the following rulesets and reposi
 ### `nightly` branch ruleset
 
 - **Require a pull request before merging**, squash only, 0 required approvals.
-- **Require status checks to pass**: the same five CI checks as `main`.
+- **Require status checks to pass**: the same six CI checks as `main`.
 - **Block force pushes** and **block branch deletion**.
 - **Bypass: the repository admin role only.** The bypass exists for one thing: moving `nightly` to `main` after a promotion ([Promoting nightly to main](#promoting-nightly-to-main)). A bypass applies to every rule of a ruleset, so the rule that an admin still merges features by pull request is a rule for people here, not one GitHub enforces.
 - Turn off **Automatically delete head branches** in the repository settings, or GitHub deletes `nightly` when a promotion merges. Feature branches are then deleted by hand, or with `gh pr merge --delete-branch`.
@@ -147,16 +148,16 @@ Before making the repository public, configure the following rulesets and reposi
 
 ### Repository settings
 
-- **Pull requests:** allow **Squash merging** only; enable **Automatically delete head branches**.
+- **Pull requests:** allow **Squash merging** only; leave **Automatically delete head branches** off (otherwise GitHub deletes `nightly` when a promotion merges).
 - **Actions:** set default `GITHUB_TOKEN` permissions to **Read repository contents and packages permissions**; require approval for workflows from first-time or outside-fork contributors.
 - **Code security:** enable **Secret scanning** with **Push protection**, **Dependabot alerts** and security updates, and **Private vulnerability reporting** (matching [SECURITY.md](../SECURITY.md)).
 
 ## Signing keys
 
-Release tags are signed so that Soldeck's updater can verify them: the in-app update that is coming will install only tags signed by a key in `.github/allowed_signers` (each line `soldeck-release@users.noreply.github.com namespaces="git" ssh-ed25519 AAAA...`).
+Release tags are signed so that Soldeck's updater can verify them: Soldeck's in-app updater installs only tags signed by a key in `.github/allowed_signers` (each line `soldeck-release@users.noreply.github.com namespaces="git" ssh-ed25519 AAAA...`).
 
-- **CI key:** its private half is the repository secret `RELEASE_SIGNING_KEY`; it exists nowhere else.
-- **Backup key:** a second key, kept offline by the maintainer, is also listed. If the CI key is lost or exposed, put the backup key in the secret, remove the old public key from `allowed_signers` in a pull request, and make a new backup key. Once that update exists, installs will trust the `allowed_signers` of the version they run, so keep the backup key listed in every release.
+- **CI key:** its private half is the `release` environment secret `RELEASE_SIGNING_KEY`; it exists nowhere else.
+- **Backup key:** a second key, kept offline by the maintainer, is also listed. If the CI key is lost or exposed, put the backup key in the secret, remove the old public key from `allowed_signers` in a pull request, and make a new backup key. Installs trust the `allowed_signers` of the version they run, so keep the backup key listed in every release.
 - **The key lives in the `release` environment.** The release job runs in the GitHub environment `release`, whose deployment branch rule allows `main` only, and `RELEASE_SIGNING_KEY` is an environment secret there (not a repository secret). A workflow on any other branch cannot read the key. When you replace the CI key, set the new one with `gh secret set RELEASE_SIGNING_KEY --env release` and change its line in `.github/allowed_signers` in the same pull request, before the next release.
 - Signing protects installs from tags or downloads that did not come from the release workflow. It does not protect against someone who takes over the maintainer's GitHub account, since the key is stored there.
 
