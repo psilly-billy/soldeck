@@ -35,6 +35,8 @@ Features are merged into `nightly` first ([Branches and pull requests](../CONTRI
 
    If `git diff` finds a difference, something was merged into `nightly` after the promotion: nothing is pushed. Promote again first, so that no work is lost.
 
+   CI does not run again for this push: the commit was already checked on `main`, and a second run could only add a failure of its own to the commit's status (the `gate` job in `.github/workflows/ci.yml`).
+
 4. **Bring open pull requests up to date.** A pull request against `nightly` that was opened before the promotion shows the promoted changes as its own until its branch is updated: choose **Update branch** on it, or merge `origin/nightly` into the branch.
 
 Moving `nightly` is the only force push in this repository, and only a repository admin can make it ([`nightly` branch ruleset](#nightly-branch-ruleset)).
