@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.8 — 2026-12-31
+
 Coming from `0.1.0-alpha.7`, Soldeck backs up its database automatically before applying four database migrations (schema version 65 to 69: `066-agent-proposal-kinds`, `067-managed-topics`, `068-billing-budget-access` and `069-managed-alerts`). The records copy in each project moves from format 3 to format 11 (an older Soldeck refuses to rebuild from a newer format and asks you to update).
 
 - Deleting a service or job now also removes it from the secrets, databases and buckets it was attached to (along with any custom secret variable name chosen for it), so a new service or job created later with the same name gets nothing until you attach it again.
