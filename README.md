@@ -21,7 +21,7 @@ Why it exists, in the author's words: [Why I built Soldeck](https://psilly-billy
   - you want to edit the configuration of existing resources Soldeck did not create (existing resources stay read-only; only Cloud Run services can be taken over);
   - you need compliance controls such as customer-managed encryption keys or regional secret replication (there are no customer-managed keys, and secrets are replicated automatically by Google);
   - you are happy with the Google Cloud console, plain OpenTofu or Terraform, or a hosted platform such as Render or Railway, or need resources outside the list below.
-- **Release status:** Soldeck is in public alpha (newest release: [`v0.1.0-alpha.7`](https://github.com/psilly-billy/soldeck/releases)). Read the [known limits](docs/known-limits.md) first.
+- **Release status:** Soldeck is in public alpha (newest release: [`v0.1.0-alpha.8`](https://github.com/psilly-billy/soldeck/releases)). Read the [known limits](docs/known-limits.md) first.
 
 ## What Soldeck manages
 
@@ -120,10 +120,10 @@ You need [Git](https://git-scm.com/downloads), [Node.js 24](https://nodejs.org/e
 ```sh
 git clone https://github.com/psilly-billy/soldeck.git soldeck
 cd soldeck
-git checkout v0.1.0-alpha.7
+git checkout v0.1.0-alpha.8
 ```
 
-Replace `v0.1.0-alpha.7` with the newest release on the [releases page](https://github.com/psilly-billy/soldeck/releases) so you do not run unreleased code from `main`. Checking out a tag leaves you on a detached HEAD, which Soldeck handles. To check the tag's signature first, run `git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag v0.1.0-alpha.7` (see [Upgrade Soldeck](docs/upgrading.md#3-get-the-new-version)).
+Replace `v0.1.0-alpha.8` with the newest release on the [releases page](https://github.com/psilly-billy/soldeck/releases) so you do not run unreleased code from `main`. Checking out a tag leaves you on a detached HEAD, which Soldeck handles. To check the tag's signature first, run `git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag v0.1.0-alpha.8` (see [Upgrade Soldeck](docs/upgrading.md#3-get-the-new-version)).
 
 ```sh
 # Windows
