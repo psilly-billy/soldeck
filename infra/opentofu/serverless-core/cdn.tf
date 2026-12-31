@@ -1,10 +1,13 @@
 # ---------------------------------------------------------------------------------------------------
 # Caching on a service's domains (packages/core/src/service-cdn.ts): Cloud CDN on the service's load
 # balancer backend (main.tf). Only requests through the load balancer are cached; the run.app address
-# never is. Negative caching, serving stale copies and request coalescing keep Google's defaults: the
-# module sets only what the person chose. The cache key is written out as Google's default (host,
-# protocol and query string) because the provider wants a cdn_policy to hold a cache key policy or a
-# signed URL lifetime, and Soldeck makes no signed URLs.
+# never is. A stale copy is never served (`serve_while_stale = 0`): not while the service is down or
+# slow to answer, and not while a copy is checked again. Error answers are not cached either
+# (`negative_caching = false`), so a moment the service failed is not kept. Both are set in each
+# mode, so Google's defaults for them never apply. Request coalescing keeps Google's default. The
+# cache key is written out as Google's default (host, protocol and query string) because the
+# provider wants a cdn_policy to hold a cache key policy or a signed URL lifetime, and Soldeck makes
+# no signed URLs.
 #
 # CACHE_ALL_STATIC: static files and what the service marks cacheable. `default_ttl` is the person's
 # lifetime, for an answer that says nothing about how long to keep it; browsers are told the same

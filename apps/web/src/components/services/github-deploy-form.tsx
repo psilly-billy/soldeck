@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ArrowUpRight, Rocket } from 'lucide-react';
 import type { DeploymentSourceConfig } from '@soldeck/core';
 import { useProjectAccess } from '@/components/project-access';
+import { RUNTIME_ACCOUNT_PERMISSION } from '../../../../../packages/core/src/engine-permissions';
 import { SensitiveGitHubRepo } from '@/components/sensitive';
 import { buttonVariants } from '@/components/ui/button';
 import { GatedButton } from '@/components/ui/gated-button';
@@ -44,8 +45,8 @@ export function GitHubDeployForm({ environmentId, cloudTargetId, protectedName, 
   servicePicker?: ReactNode;
 }) {
   const { gate } = useProjectAccess({ cloudTargetId });
-  // A GitHub deploy creates the service and builds the repository with Cloud Build.
-  const permissionReason = gate(['run.services.create', 'cloudbuild.builds.create']);
+  // A GitHub deploy creates the service with its runtime service account and builds the repository with Cloud Build.
+  const permissionReason = gate(['run.services.create', 'cloudbuild.builds.create', RUNTIME_ACCOUNT_PERMISSION]);
   const [selection, setSelection] = useState(emptySelection);
   const [customName, setCustomName] = useState<string>();
   const [buildStrategy, setBuildStrategy] = useState<DeploymentSourceConfig['buildStrategy'] | 'auto'>('auto');

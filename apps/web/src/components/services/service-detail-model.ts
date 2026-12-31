@@ -111,23 +111,23 @@ export function formatIngressLabel(ingress?: string): { label: string; descripti
   switch (ingress) {
     case 'INGRESS_TRAFFIC_ALL':
       return {
-        label: 'All ingress (internet + internal)',
-        description: 'Reachable over the public internet and internal GCP networks.',
+        label: 'Internet and internal',
+        description: "Reachable from the internet and from inside the project's network.",
       };
     case 'INGRESS_TRAFFIC_INTERNAL_ONLY':
       return {
-        label: 'Internal only',
-        description: 'Restricted to traffic originating inside your GCP VPC / project.',
+        label: 'Internal',
+        description: "Only from inside the project's network.",
       };
     case 'INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER':
       return {
-        label: 'Internal + Cloud Load Balancing',
-        description: 'Accepts internal traffic and requests routed through a GCP Load Balancer.',
+        label: 'Internal and load balancer',
+        description: "From inside the project's network and through a load balancer (such as your domains).",
       };
     default:
       return {
         label: ingress ? humanizeStatus(ingress) : 'Unknown',
-        description: 'Ingress mode was not reported by Cloud Run.',
+        description: 'Cloud Run did not report who can reach this service.',
       };
   }
 }

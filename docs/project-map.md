@@ -46,7 +46,7 @@ The map is for looking. To change something, open the resource:
 | View | What it shows |
 |---|---|
 | **Diagram** | The architecture map: resources as boxes, grouped, with arrows for configured links |
-| **List** | The **Resource map**: the resources of the project in two columns, **Workloads** and **Data & Secrets**, with the links between them (alerts are not drawn as nodes; manage them on **Resources** or the watched resource's **Overview** tab). You can filter by environment and by who created a resource. |
+| **List** | The **Resource map**: the resources of the project in two columns, **Workloads** and **Data & Secrets** (including Pub/Sub topics), with the links between them and service-to-service calls (marking private-network calls separately). Alerts are not drawn as nodes; manage them on **Resources** or the watched resource's **Overview** tab. You can filter by environment and by who created a resource. |
 | **Not in any environment** | Resources found in the project that Soldeck does not manage and that are not linked to an environment |
 | **Outside changes** | Changes that Soldeck detected were made outside Soldeck, for review |
 

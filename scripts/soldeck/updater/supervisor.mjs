@@ -131,7 +131,7 @@ export class Supervisor {
     if (last !== undefined && now - last >= 0 && now - last < SIGNAL_REPEAT_MS) return;
     this.lastSignalAt.set(signal, now);
     const updating = this.record && !isFinalPhase(this.record.phase);
-    if (this.child && !this.child.exited) {
+    if (this.child && !this.child.exited && !this.child.gone) {
       this.child.signalled = true;
       if (updating) this.stopRequested = true;
       if (forward) {
@@ -199,8 +199,11 @@ export class Supervisor {
       const child = spawn(command, args, { cwd: this.rootDir, env, stdio: ['inherit', 'inherit', 'inherit', 'ipc'], windowsHide: false });
       // verifyTimer: the limit for `ready` (onMessage). It belongs to this child: cleared when it answers ready and
       // when it exits, and its callback acts only on this child while it is still being verified.
+      // `gone`: the process has ended (nothing left to stop or signal). `exited`: its end is read too ('close'), so
+      // every message it sent has arrived. A `ready` it sent just before exiting still counts: 'exit' can come
+      // before that message, 'close' never does.
       const entry = {
-        process: child, spawned: false, exited: false, handoff: null, restart: false, notStarted: false, signalled: false, verifyTimer: undefined,
+        process: child, spawned: false, gone: false, exited: false, handoff: null, restart: false, notStarted: false, signalled: false, verifyTimer: undefined,
       };
       this.child = entry;
       let settled = false;
@@ -225,7 +228,7 @@ export class Supervisor {
         settle({ code: 1, signal: null, handoff: null, restart: false, notStarted: false, signalled: entry.signalled });
       });
       child.on('exit', () => {
-        entry.exited = true;
+        entry.gone = true;
       });
       // 'close' comes once the IPC channel is closed too, so every message start.ts sent has arrived.
       child.on('close', (code, signal) => {
@@ -336,7 +339,7 @@ export class Supervisor {
   }
 
   stopChild(entry) {
-    if (entry.exited) return;
+    if (entry.exited || entry.gone) return;
     if (this.platform === 'win32') killTree(entry.process.pid, 'win32');
     else try { entry.process.kill('SIGTERM'); } catch { /* gone */ }
   }

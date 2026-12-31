@@ -150,6 +150,17 @@ export const PROJECT_VISIBLE_PERMISSION = 'resourcemanager.projects.get';
  *   already gates.
  * - `compute.urlMaps.invalidateCache` (`CDN_CLEAR_PERMISSION`, packages/core/src/service-cdn.ts):
  *   clearing what Google has cached for a service's domains, on the environment's URL map.
+ * - `compute.networks.create` and `servicenetworking.services.addPeering` (`PRIVATE_NETWORK_PERMISSIONS`):
+ *   the environment's private network, made by its first database or first call to an Internal
+ *   service. The first stands for the network, its subnet and the address range of the private
+ *   service connection (`roles/compute.networkAdmin`, Editor and Owner hold them together); the
+ *   second is the connection itself, which `roles/servicenetworking.networksAdmin` holds.
+ * - `cloudscheduler.jobs.create` (`SCHEDULER_PERMISSION`) and `run.jobs.setIamPolicy`
+ *   (`JOB_INVOKER_PERMISSION`): a job's first schedule, which makes a Cloud Scheduler job and lets
+ *   its own service account start the job.
+ * - `pubsub.topics.delete` and `monitoring.alertPolicies.delete`: deleting the topics and alerts of
+ *   an application (packages/core/src/application-deletion.ts).
+ * See packages/core/src/engine-permissions.ts for which save needs which.
  *
  * A cached answer stored before a permission was added here does not say whether the account holds
  * it. Such a permission is listed in `GcpProjectAccess.unknown` and is never gated on until Google
@@ -167,10 +178,19 @@ export const PROJECT_DELETE_CHECKED_PERMISSION = 'resourcemanager.projects.delet
 /** Disable and Enable on a service account (apps/web/src/components/workspace/iam-tab.tsx). */
 export const SERVICE_ACCOUNT_DISABLE_PERMISSION = 'iam.serviceAccounts.disable';
 export const SERVICE_ACCOUNT_ENABLE_PERMISSION = 'iam.serviceAccounts.enable';
+/** The environment's private network and its private service connection (packages/core/src/engine-permissions.ts). */
+export const PRIVATE_NETWORK_PERMISSIONS: readonly string[] = ['compute.networks.create', 'servicenetworking.services.addPeering'];
+/** A job's schedule: the Cloud Scheduler job, and the grant that lets it start the job. */
+export const SCHEDULER_PERMISSION = 'cloudscheduler.jobs.create';
+export const JOB_INVOKER_PERMISSION = 'run.jobs.setIamPolicy';
+/** Deleting an application's topics and alerts. */
+export const TOPIC_DELETE_PERMISSION = 'pubsub.topics.delete';
+export const ALERT_DELETE_PERMISSION = 'monitoring.alertPolicies.delete';
 export const EXTRA_CHECKED_PERMISSIONS: readonly string[] = [
   'cloudscheduler.jobs.delete', NETWORK_CLEANUP_PERMISSION, PROJECT_DELETE_CHECKED_PERMISSION,
   SERVICE_ACCOUNT_DISABLE_PERMISSION, SERVICE_ACCOUNT_ENABLE_PERMISSION, LOAD_BALANCER_PERMISSION,
   PUBSUB_TOPIC_PERMISSION, PRIVATE_DNS_ZONE_PERMISSION, ALERT_PERMISSION, FIREWALL_PERMISSION, CDN_CLEAR_PERMISSION,
+  ...PRIVATE_NETWORK_PERMISSIONS, SCHEDULER_PERMISSION, JOB_INVOKER_PERMISSION, TOPIC_DELETE_PERMISSION, ALERT_DELETE_PERMISSION,
 ];
 
 /** Every permission Soldeck asks Google about, de-duplicated, in a stable order. */

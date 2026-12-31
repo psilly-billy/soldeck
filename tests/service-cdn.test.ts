@@ -272,6 +272,19 @@ describe('clearing the cache in Google Cloud', () => {
       .rejects.toMatchObject({ code: 'conflict', status: 409 });
   });
 
+  it('answers each domain on its own: a refusal for one never hides that the others were cleared', async () => {
+    const port = new GcpLoadBalancerAdapter({
+      getAccessToken: async () => 'token-1',
+      fetchImpl: (async (_url: string, init: RequestInit) => JSON.parse(String(init.body)).host === 'www.example.com'
+        ? Response.json({ error: { code: 429, status: 'RESOURCE_EXHAUSTED' } }, { status: 429 })
+        : Response.json({ kind: 'compute#operation', status: 'DONE' })) as unknown as typeof fetch,
+    });
+    expect(await port.clearCache(target, ['example.com', 'www.example.com']))
+      .toEqual({ notCleared: [{ host: 'www.example.com', code: 'rate_limited', message: CDN_CLEAR_RATE_LIMITED }] });
+    expect(await port.clearCache(target, ['example.com'])).toEqual({ notCleared: [] });
+    await expect(port.clearCache(target, ['www.example.com'])).rejects.toMatchObject({ code: 'rate_limited', status: 429 });
+  });
+
   it('asks Google once whether the account may clear the cache', () => {
     expect(CDN_CLEAR_PERMISSION).toBe('compute.urlMaps.invalidateCache');
     expect(ALL_CHECKED_PERMISSIONS.filter(permission => permission === CDN_CLEAR_PERMISSION)).toHaveLength(1);
@@ -349,6 +362,16 @@ test('the store clears only a service whose finished change turned caching on, a
     await expect(clearServiceCache(pool, actor, refusing, siteId)).rejects.toMatchObject({ code: 'forbidden' });
     expect((await pool.query(`SELECT outcome, details->>'code' AS code FROM audit_log WHERE action = 'service_cache_clear' ORDER BY id DESC LIMIT 1`)).rows)
       .toEqual([{ outcome: 'failed', code: 'forbidden' }]);
+
+    // Some domains cleared and some not: the answer and the Activity entry name both.
+    const partly = { clearCache: async () => ({ notCleared: [{ host: 'www.example.com', code: 'rate_limited' as const, message: CDN_CLEAR_RATE_LIMITED }] }) };
+    expect(await clearServiceCache(pool, actor, partly, siteId, () => 0)).toEqual({
+      hosts: ['example.com'], requestedAt: new Date(0).toISOString(),
+      notCleared: [{ host: 'www.example.com', code: 'rate_limited', message: CDN_CLEAR_RATE_LIMITED }],
+      message: `Google is dropping the cached copies of example.com, but not of www.example.com. ${CDN_CLEAR_RATE_LIMITED}`,
+    });
+    expect((await pool.query(`SELECT outcome, details->'cleared' AS cleared FROM audit_log WHERE action = 'service_cache_clear' ORDER BY id DESC LIMIT 1`)).rows)
+      .toEqual([{ outcome: 'partial', cleared: ['example.com'] }]);
 
     // An id that names nothing, one that is no id, and another organization's service all end alike, without asking Google.
     const silent = { clearCache: async () => { throw new Error('Google must not be asked'); } };

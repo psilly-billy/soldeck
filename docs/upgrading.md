@@ -173,7 +173,11 @@ Soldeck refuses two kinds of database instead of changing them: one from a newer
 - Optional: the health endpoint answers `"status": "ready"` (HTTP 200). Until the worker reports in, it answers `"not_ready"` with `"worker": { "status": "stale" }` (HTTP 503); wait a few seconds. From a terminal:
 
   ```sh
-  curl -H "Cookie: $(pnpm --silent access-link --cookie)" http://127.0.0.1:3000/api/health   # or your SOLDECK_WEB_PORT
+  # macOS and Linux (passes the cookie on stdin so it stays off the command line)
+  { printf 'Cookie: '; pnpm --silent access-link --cookie; } | curl -H @- http://127.0.0.1:3000/api/health   # or your SOLDECK_WEB_PORT
+
+  # Windows PowerShell
+  "Cookie: $(pnpm --silent access-link --cookie)" | curl.exe -H @- http://127.0.0.1:3000/api/health
   ```
 
   ```json

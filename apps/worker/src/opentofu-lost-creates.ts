@@ -24,7 +24,7 @@
  *   `time_created`, Cloud Run and Secret Manager `create_time`, Compute `creation_timestamp`; for a
  *   Cloud SQL instance and a network, which OpenTofu does not show, the API's `createTime` and
  *   `creationTimestamp` are read). Kinds Google gives no creation time (service accounts, Cloud
- *   Scheduler jobs) are never taken over.
+ *   Scheduler jobs, Pub/Sub topics) are never taken over.
  *
  * A resource of that name that is not provably made by the apply is never taken over: it is named
  * to the user, with what Soldeck found, and left as it is.
@@ -121,7 +121,11 @@ const KINDS: Record<string, Kind> = {
     id: (after, { projectId, region }) => text(after.name) && `projects/${projectId}/regions/${text(after.region) ?? region}/subnetworks/${after.name}`,
     created: creationTimestamp,
   },
-  // Google gives no creation time for these two: one of them is never taken over.
+  // Google gives no creation time for these: one of them is never taken over, only named to the user.
+  google_pubsub_topic: {
+    id: (after, { projectId }) => text(after.name) && `projects/${projectId}/topics/${after.name}`,
+    labels: values => labelsOf(values.labels, values.effective_labels),
+  },
   google_cloud_scheduler_job: {
     id: (after, { projectId, region }) => text(after.name) && `projects/${projectId}/locations/${text(after.region) ?? region}/jobs/${after.name}`,
   },

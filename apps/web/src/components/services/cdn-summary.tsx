@@ -13,12 +13,14 @@ import { errorMessage, isOverrideCancelled, sendWithOverrides } from '@/lib/api'
 import {
   CDN_CACHE_MODES,
   CDN_CLEAR_NOTE,
+  cdnClearPartlyMessage,
   cdnLifetime,
   cdnLifetimeWords,
+  type CdnCacheClearResponse,
   type ServiceCdn,
 } from './cdn-model';
 
-const CLEAR_CACHE_DESCRIPTION = "Google drops every cached copy for this service's domains. The next visitors are served by the service again. Google allows only a few of these a minute.";
+const CLEAR_CACHE_DESCRIPTION = "Google drops every cached copy for this service's domains. The next visitors are served by the service again. Google limits how often you can clear the cache; if it refuses, wait a minute and try again.";
 
 export function ServiceCdnSummary({
   resourceId,
@@ -38,15 +40,24 @@ export function ServiceCdnSummary({
 }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
-  const [clearSuccess, setClearSuccess] = useState('');
+  const [clearOutcome, setClearOutcome] = useState<{ partial: boolean; text: string } | null>(null);
   const lifetime = cdnLifetime(cdn);
 
   async function clearCache() {
     setClearing(true);
     try {
-      await sendWithOverrides(`/api/services/managed/${encodeURIComponent(resourceId)}/cache-clear`);
+      const response = await sendWithOverrides<CdnCacheClearResponse>(
+        `/api/services/managed/${encodeURIComponent(resourceId)}/cache-clear`,
+      );
       setConfirmOpen(false);
-      setClearSuccess(CDN_CLEAR_NOTE);
+      if (response?.notCleared?.length) {
+        setClearOutcome({
+          partial: true,
+          text: response.message || cdnClearPartlyMessage(response.hosts ?? [], response.notCleared),
+        });
+      } else {
+        setClearOutcome({ partial: false, text: CDN_CLEAR_NOTE });
+      }
     } catch (failure) {
       if (isOverrideCancelled(failure)) {
         setConfirmOpen(false);
@@ -75,7 +86,7 @@ export function ServiceCdnSummary({
             aria-busy={clearing || undefined}
             data-testid="cdn-clear-button"
             onClick={() => {
-              setClearSuccess('');
+              setClearOutcome(null);
               setConfirmOpen(true);
             }}
           >
@@ -103,9 +114,14 @@ export function ServiceCdnSummary({
         </p>
       )}
 
-      {clearSuccess && (
-        <InlineAlert tone="success" title="Cache cleared">
-          <span data-testid="service-cdn-clear-success">{clearSuccess}</span>
+      {clearOutcome && (
+        <InlineAlert
+          tone={clearOutcome.partial ? 'warning' : 'success'}
+          title={clearOutcome.partial ? 'Cache partly cleared' : 'Cache cleared'}
+        >
+          <span data-testid={clearOutcome.partial ? 'service-cdn-clear-partial' : 'service-cdn-clear-success'}>
+            {clearOutcome.text}
+          </span>
         </InlineAlert>
       )}
 

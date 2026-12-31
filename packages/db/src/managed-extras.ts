@@ -1,5 +1,5 @@
 import type { ActorContext } from '../../core/src/actor';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import type { PgBoss } from 'pg-boss';
 import { BucketError, parseManagedBucketDeleteRequest, RETENTION_LOCKED_DELETE_MESSAGE, type BucketsPort } from '../../core/src/buckets';
 import { parseDatabaseDeleteRequest } from '../../core/src/database-deletion';
@@ -127,9 +127,9 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
   }
 
   /** A plain variable must not take the name a bound Secret is injected under. */
-  async function assertNoSecretEnvCollision(environmentId: string, spec: JobSpec) {
+  async function assertNoSecretEnvCollision(db: PoolClient, environmentId: string, spec: JobSpec) {
     if (!spec.env?.length) return;
-    const { rows } = await pool.query<{ name: string; boundWorkloads: unknown; variables: unknown }>(
+    const { rows } = await db.query<{ name: string; boundWorkloads: unknown; variables: unknown }>(
       `SELECT name, spec->'boundWorkloads' AS "boundWorkloads", spec->'variables' AS variables FROM managed_resources
         WHERE organization_id = $1 AND environment_id = $2
         AND resource_type = 'secret' AND released_at IS NULL AND spec->'boundWorkloads' ? $3 ORDER BY name`,
@@ -143,19 +143,19 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
    * variable or from another bound Secret. Only bindings that are new or whose variable name changes
    * are checked, so a Secret whose bindings stay as they are (a new value, say) is never refused for them.
    */
-  async function assertNoPlainEnvCollision(environmentId: string, spec: { name: string; boundWorkloads: string[]; variables?: Record<string, string> },
+  async function assertNoPlainEnvCollision(db: PoolClient, environmentId: string, spec: { name: string; boundWorkloads: string[]; variables?: Record<string, string> },
     previous: { boundWorkloads?: unknown; variables?: unknown } | undefined) {
     const previouslyBound = Array.isArray(previous?.boundWorkloads) ? previous.boundWorkloads as string[] : [];
     const changed = spec.boundWorkloads.filter(workload => !previouslyBound.includes(workload)
       || secretVariableName(spec, workload) !== secretVariableName({ name: spec.name, variables: previous?.variables }, workload));
     if (!changed.length) return;
-    const { rows: workloads } = await pool.query<{ resourceType: 'service' | 'job'; name: string; env: unknown; ownUrlEnv: unknown }>(
+    const { rows: workloads } = await db.query<{ resourceType: 'service' | 'job'; name: string; env: unknown; ownUrlEnv: unknown }>(
       `SELECT resource_type AS "resourceType", name, spec->'env' AS env, spec->'ownUrlEnv' AS "ownUrlEnv" FROM managed_resources
         WHERE organization_id = $1 AND environment_id = $2 AND resource_type IN ('service', 'job')
           AND released_at IS NULL AND status <> 'destroyed' AND name = ANY($3::text[])
         ORDER BY resource_type DESC, name`,
       [organizationId, environmentId, changed]);
-    const { rows: others } = await pool.query<{ name: string; boundWorkloads: unknown; variables: unknown }>(
+    const { rows: others } = await db.query<{ name: string; boundWorkloads: unknown; variables: unknown }>(
       `SELECT name, spec->'boundWorkloads' AS "boundWorkloads", spec->'variables' AS variables FROM managed_resources
         WHERE organization_id = $1 AND environment_id = $2 AND resource_type = 'secret' AND released_at IS NULL
           AND name <> $3 AND spec->'boundWorkloads' ?| $4::text[] ORDER BY name`,
@@ -251,7 +251,7 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
       if (value !== undefined && await secretValues.needsNoChange(environmentId, spec)) {
         return secretValues.writeWithoutChange(environmentId, spec, value, confirmOverrides);
       }
-      return resources.upsertResource(environmentId, 'secret', spec.name, null, async (environment, existing, confirm) => {
+      return resources.upsertResource(environmentId, 'secret', spec.name, null, async (environment, existing, confirm, client) => {
         const previous = existing?.spec as Partial<SecretMetadata> | undefined;
         // A new Secret only: one that exists keeps its name and the variable it is injected as.
         const nameProblem = existing ? null : secretNameProblem(spec.name);
@@ -259,7 +259,7 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
         // A request without variable names keeps the stored ones for the workloads that stay bound.
         const variables = storedSecretVariables(spec.name, spec.boundWorkloads, spec.variables ?? previous?.variables);
         const named = { name: spec.name, boundWorkloads: spec.boundWorkloads, ...(variables ? { variables } : {}) };
-        await assertNoPlainEnvCollision(environment.id, named, previous);
+        await assertNoPlainEnvCollision(client, environment.id, named, previous);
         if (value === undefined) {
           return { ...named, hasValue: previous?.hasValue === true, version: previous?.version };
         }
@@ -308,9 +308,9 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
       const spec = parseTopicSpec(input);
       const unchanged = await unchangedEdit(environmentId, 'topic', spec.name, () => spec);
       if (unchanged) return unchanged;
-      return resources.upsertResource(environmentId, 'topic', spec.name, null, async (environment, existing) => {
-        if (!existing) await assertTopicLimit(pool, organizationId, environment.id, spec.name);
-        await assertTopicWorkloads(pool, organizationId, environment.id, spec,
+      return resources.upsertResource(environmentId, 'topic', spec.name, null, async (environment, existing, _confirm, client) => {
+        if (!existing) await assertTopicLimit(client, organizationId, environment.id, spec.name);
+        await assertTopicWorkloads(client, organizationId, environment.id, spec,
           (existing?.spec ?? existing?.appliedSpec) as Partial<TopicSpec> | undefined);
         return spec;
       }, undefined, { confirmOverrides });
@@ -338,11 +338,11 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
       const spec = parseJobSpec(input);
       const unchanged = await unchangedEdit(environmentId, 'job', spec.name, () => spec);
       if (unchanged) return unchanged;
-      return resources.upsertResource(environmentId, 'job', spec.name, spec.computeDriver, async (_environment, existing) => {
+      return resources.upsertResource(environmentId, 'job', spec.name, spec.computeDriver, async (_environment, existing, _confirm, client) => {
         assertEditRisksConfirmed(jobEditRisks(spec, existing
           ? [existing.spec as Partial<JobSpec>, existing.appliedSpec as Partial<JobSpec> | null]
           : []), confirmed);
-        await assertNoSecretEnvCollision(environmentId, spec);
+        await assertNoSecretEnvCollision(client, environmentId, spec);
         return spec;
       }, undefined, { confirmOverrides });
     },

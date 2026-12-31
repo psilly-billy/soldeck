@@ -1,6 +1,6 @@
 # Soldeck
 
-Soldeck is a control panel for your own Google Cloud projects, for one person on their own computer. It runs there and acts as your own Google account. From one screen you deploy and look after Cloud Run services and jobs, PostgreSQL and MySQL databases, storage buckets and secrets.
+Soldeck is a control panel for your own Google Cloud projects, for one person on their own computer. It runs there and acts as your own Google account. From one screen you deploy and look after Cloud Run services and jobs, PostgreSQL and MySQL databases, storage buckets, secrets, Pub/Sub topics and Cloud Monitoring alerts.
 
 ![One environment in Soldeck: its services, job, database, bucket and secrets](docs/images/overview.png)
 
@@ -14,10 +14,12 @@ Why it exists, in the author's words: [Why I built Soldeck](https://psilly-billy
 
 ## Is Soldeck for you?
 
-- **Good fit:** one person running Cloud Run services and jobs, PostgreSQL and MySQL on Cloud SQL, buckets and secrets in their own Google Cloud, who wants a plain-words preview and an approximate monthly price before every change, with no platform fee and nobody else holding their credentials.
+- **Good fit:** one person running Cloud Run services and jobs, PostgreSQL and MySQL on Cloud SQL, buckets, secrets, Pub/Sub topics and Cloud Monitoring alerts in their own Google Cloud, who wants a plain-words preview and an approximate monthly price before every change, with no platform fee and nobody else holding their credentials.
 - **Use something else if:**
   - you work in a team (Soldeck has no user accounts, no roles of its own and no second-person approval);
   - anything must deploy while your computer is off (Soldeck runs only on your computer);
+  - you want to edit the configuration of existing resources Soldeck did not create (existing resources stay read-only; only Cloud Run services can be taken over);
+  - you need compliance controls such as customer-managed encryption keys or regional secret replication (there are no customer-managed keys, and secrets are replicated automatically by Google);
   - you are happy with the Google Cloud console, plain OpenTofu or Terraform, or a hosted platform such as Render or Railway, or need resources outside the list below.
 - **Release status:** Soldeck is in public alpha (newest release: [`v0.1.0-alpha.7`](https://github.com/psilly-billy/soldeck/releases)). Read the [known limits](docs/known-limits.md) first.
 
@@ -51,12 +53,13 @@ Everything in this list works today. Each line links to its guide.
 
 **Services and jobs (Cloud Run)**
 
-- Deploys a service from a container image (Artifact Registry, or a public image from Docker Hub, ghcr.io or quay.io, by tag or digest), or from a GitHub repository that Cloud Build builds for you. [Guide](docs/services.md)
+- Deploys a service (1 to 8 vCPU, up to 32Gi memory) from a container image (Artifact Registry, or a public image from Docker Hub, ghcr.io or quay.io, by tag or digest), or from a GitHub repository that Cloud Build builds for you. [Guide](docs/services.md)
 - Deploys again when you push to a branch. [Guide](docs/github-deploys.md)
 - Splits traffic between revisions (deployed versions of a service), sends all traffic to one, and rolls back. [Guide](docs/services.md#deploy-history-traffic-and-rollback)
-- Gives a service your own domains over HTTPS, through a load balancer Soldeck creates for the environment (any region), or with Cloud Run's direct domain mapping where Google offers it, with optional Google Cloud Armor firewall rules (allow or block by address range or country, plus per-address rate limiting) or Google Cloud CDN caching (with one-click cache clear). [Domains](docs/services.md#custom-domains) · [Firewall rules](docs/services.md#firewall-rules) · [Caching](docs/services.md#caching)
+- Lets services call each other in the same environment, including **Internal** services over the environment's private network and private Cloud DNS zone for `run.app`. [Guide](docs/services.md#services-that-may-call-it)
+- Gives a service your own domains over HTTPS, through a load balancer Soldeck creates for the environment (any region, with **Only answer on these domains** to close the `run.app` address to the internet), or with Cloud Run's direct domain mapping where Google offers it, with optional Google Cloud Armor firewall rules (allow or block by address range or country, plus per-address rate limiting) or Google Cloud CDN caching (with one-click cache clear). [Domains](docs/services.md#custom-domains) · [Firewall rules](docs/services.md#firewall-rules) · [Caching](docs/services.md#caching)
 - Shows logs, requests, error rate and latency for each revision. [Guide](docs/services.md#logs-and-metrics)
-- Runs a job on demand or on a cron schedule, and keeps its run history and logs. [Guide](docs/jobs-and-schedules.md)
+- Runs a job (1 to 8 vCPU, up to 32Gi memory) on demand or on a cron schedule (UTC or any IANA time zone), and keeps its run history and logs. [Guide](docs/jobs-and-schedules.md)
 
 ![The Deploy page: choose a container image or a GitHub repository, then the service, then review](docs/images/deploy.png)
 
@@ -99,6 +102,7 @@ Connect an AI agent running on your computer (tested with Claude Code, Codex CLI
 - **It acts as your own Google account.** Soldeck has no service account and no roles of its own. Google Cloud IAM (Google's permission system) decides what is allowed, and Google's audit logs show your account. Soldeck keeps Google access tokens in memory only and never writes them to disk. [More](docs/signing-in.md#how-soldeck-uses-your-google-login)
 - **It runs only on your computer, and only for you.** The web app listens on `127.0.0.1`, so another computer cannot connect to it. It refuses requests that another website tries to send to it, and requests from other users of the same computer: your browser is linked to it once, through a link `pnpm start` prints. There is no hosted service. Aside from your own Google Cloud calls (and optional GitHub or public image registries), the only outbound call is an unauthenticated check to GitHub Releases for newer Soldeck versions about once a day (more often after a failed check or when you press **Check now**), sending no version, install id or account data, which can be turned off with `SOLDECK_UPDATE_CHECK=off` ([Security](SECURITY.md#update-check)). [More](docs/signing-in.md#only-this-computer-and-only-you-can-reach-soldeck)
 - **It backs up its own records.** Soldeck's local database is the only copy of your projects, environments and history. Soldeck backs it up every day while it runs and before each upgrade of its schema, keeps the last few, and shows the newest on the **System health** page. `pnpm backup` takes one whenever you want. [More](docs/backup-and-restore.md)
+- **It updates itself from the app.** When a newer signed release is out, **Soldeck settings → Updates** checks the release's SSH signature, backs up the local database, switches to the new tag, builds it and restarts Soldeck for you. [More](docs/upgrading.md)
 - **It warns before a risky change.** Risky actions include granting Owner, making something public, turning off an API in use, deleting a database without a final backup, deleting a bucket that still holds files, or a change that adds more than an amount you set to the monthly bill. Soldeck explains what could go wrong and asks first. You can still go ahead. [More](docs/warnings-and-refusals.md#warnings-you-can-confirm)
 
   ![The warning before granting Owner: "Are you sure? Owner can do everything in this project, including deleting it and changing who has access."](docs/images/warning-owner.png)

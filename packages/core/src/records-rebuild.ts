@@ -1,5 +1,8 @@
 import { LIVE_INSTALL_WINDOW_HOURS, shortInstallId } from './install-identity';
+import { serviceLoadBalancerDomains } from './managed-resources';
+import { environmentHasPrivateServiceCalls } from './private-service-calls';
 import type { EnvironmentRecords } from './project-records';
+import { serviceFirewall } from './service-firewall';
 
 /*
  * "Rebuild this environment here": a new install (for example after its database was lost) reads
@@ -33,12 +36,12 @@ export const REBUILD_AUDIT_ACTIONS = {
 /** One sentence for what a rebuild does, shown in the panel, the dialog and the docs. */
 export const REBUILD_EXPLANATION =
   'Soldeck recreates this environment\'s application, resources and deployment sources in this install\'s database, with their original ids. ' +
-  'Nothing changes in Google Cloud and the OpenTofu state is not moved, copied or changed.';
+  'Nothing changes in Google Cloud and Soldeck\'s records of this environment are not moved, copied or changed.';
 
 /** What the user does next, shown after a rebuild. */
 export const REBUILD_NEXT_STEP =
   'The rebuilt environment still names the install that wrote the records, so every change asks first. ' +
-  'When that install is gone for good, choose "This install replaces the original" in Settings → Install to manage it from here.';
+  'When that install is gone for good, choose "This install replaces the original" in Soldeck settings → Install to manage it from here.';
 
 /* ------------------------------------------------------------------------------------------------
  * Refusals (one plain sentence each)
@@ -49,7 +52,7 @@ export const REBUILD_ENVIRONMENT_EXISTS_REFUSAL =
 export const REBUILD_APPLICATION_OTHER_ORGANIZATION_REFUSAL =
   'This environment\'s application id belongs to another organisation in this install, so Soldeck cannot rebuild it here.';
 export const REBUILD_ORGANIZATION_REFUSAL =
-  'This records copy was written for another Soldeck organisation. Soldeck derives state paths and resource names from the organisation, ' +
+  'This records copy was written for another Soldeck organisation. Soldeck derives record paths and resource names from the organisation, ' +
   'so rebuilding it here would point at different resources. It was not rebuilt.';
 export const REBUILD_DISCONNECTED_REFUSAL = 'Reconnect this project before rebuilding an environment in it.';
 export const REBUILD_COPY_CHANGED_REFUSAL =
@@ -70,8 +73,8 @@ export function rebuildRegionRefusal(recordsRegion: string, projectRegion: strin
 }
 
 export function rebuildStateBucketRefusal(foundBucket: string, recordedBucket: string): string {
-  return `This environment's OpenTofu state is in gs://${foundBucket}, but this install keeps this project's records in gs://${recordedBucket}. ` +
-    'Soldeck never moves state during a rebuild, so it rebuilt nothing.';
+  return `Soldeck's records of this environment are in gs://${foundBucket}, but this install keeps this project's records in gs://${recordedBucket}. ` +
+    'Soldeck never moves its records during a rebuild, so it rebuilt nothing.';
 }
 
 /* ------------------------------------------------------------------------------------------------
@@ -162,17 +165,43 @@ export interface RecordsCopyStateCheck {
   unreadable: boolean;
 }
 
-/** The OpenTofu resource blocks of an environment's own resources, keyed by the resource's row id. */
-const STATE_BLOCKS: Record<string, { type: string; kind: string; recordType: string }> = {
-  'google_cloud_run_v2_service.services': { type: 'google_cloud_run_v2_service', kind: 'Cloud Run service', recordType: 'service' },
-  'google_cloud_run_v2_job.jobs': { type: 'google_cloud_run_v2_job', kind: 'Cloud Run job', recordType: 'job' },
-  'google_sql_database_instance.databases': { type: 'google_sql_database_instance', kind: 'Cloud SQL instance', recordType: 'database' },
-  'google_sql_database_instance.read_replicas': { type: 'google_sql_database_instance', kind: 'Cloud SQL read replica', recordType: 'database' },
-  'google_secret_manager_secret.secrets': { type: 'google_secret_manager_secret', kind: 'secret', recordType: 'secret' },
-  'google_storage_bucket.buckets': { type: 'google_storage_bucket', kind: 'Cloud Storage bucket', recordType: 'bucket' },
-  'google_pubsub_topic.topics': { type: 'google_pubsub_topic', kind: 'Pub/Sub topic', recordType: 'topic' },
-  'google_monitoring_alert_policy.alerts': { type: 'google_monitoring_alert_policy', kind: 'Cloud Monitoring alert policy', recordType: 'alert' },
-  'google_monitoring_uptime_check_config.alerts': { type: 'google_monitoring_uptime_check_config', kind: 'Cloud Monitoring uptime check', recordType: 'alert' },
+type StateBlockMatch =
+  | { by: 'row'; recordType: string }
+  | { by: 'replica' }
+  | { by: 'lb_service' }
+  | { by: 'firewall_service' }
+  | { by: 'lb_domain' }
+  | { by: 'lb_dns_domain' }
+  | { by: 'has_lb' }
+  | { by: 'has_private_calls' };
+
+/** The OpenTofu resource blocks of an environment's own resources and supporting parts. */
+const STATE_BLOCKS: Record<string, { type: string; kind: string; match: StateBlockMatch }> = {
+  'google_cloud_run_v2_service.services': { type: 'google_cloud_run_v2_service', kind: 'Cloud Run service', match: { by: 'row', recordType: 'service' } },
+  'google_cloud_run_v2_job.jobs': { type: 'google_cloud_run_v2_job', kind: 'Cloud Run job', match: { by: 'row', recordType: 'job' } },
+  'google_sql_database_instance.databases': { type: 'google_sql_database_instance', kind: 'Cloud SQL instance', match: { by: 'row', recordType: 'database' } },
+  'google_sql_database_instance.read_replicas': { type: 'google_sql_database_instance', kind: 'Cloud SQL read replica', match: { by: 'replica' } },
+  'google_secret_manager_secret.secrets': { type: 'google_secret_manager_secret', kind: 'secret', match: { by: 'row', recordType: 'secret' } },
+  'google_storage_bucket.buckets': { type: 'google_storage_bucket', kind: 'Cloud Storage bucket', match: { by: 'row', recordType: 'bucket' } },
+  'google_pubsub_topic.topics': { type: 'google_pubsub_topic', kind: 'Pub/Sub topic', match: { by: 'row', recordType: 'topic' } },
+  'google_monitoring_alert_policy.alerts': { type: 'google_monitoring_alert_policy', kind: 'Cloud Monitoring alert policy', match: { by: 'row', recordType: 'alert' } },
+  'google_monitoring_uptime_check_config.alerts': { type: 'google_monitoring_uptime_check_config', kind: 'Cloud Monitoring uptime check', match: { by: 'row', recordType: 'alert' } },
+  // Load balancer parts, firewall policies and private DNS zone for calls to Internal services.
+  'google_compute_global_address.lb': { type: 'google_compute_global_address', kind: 'load balancer address', match: { by: 'has_lb' } },
+  'google_compute_region_network_endpoint_group.lb': { type: 'google_compute_region_network_endpoint_group', kind: 'load balancer network endpoint group', match: { by: 'lb_service' } },
+  'google_compute_backend_service.lb': { type: 'google_compute_backend_service', kind: 'load balancer backend service', match: { by: 'lb_service' } },
+  'google_compute_managed_ssl_certificate.lb': { type: 'google_compute_managed_ssl_certificate', kind: 'HTTPS certificate', match: { by: 'lb_domain' } },
+  'google_compute_url_map.lb': { type: 'google_compute_url_map', kind: 'load balancer URL map', match: { by: 'has_lb' } },
+  'google_compute_target_https_proxy.lb': { type: 'google_compute_target_https_proxy', kind: 'load balancer HTTPS proxy', match: { by: 'has_lb' } },
+  'google_compute_global_forwarding_rule.lb_https': { type: 'google_compute_global_forwarding_rule', kind: 'load balancer HTTPS forwarding rule', match: { by: 'has_lb' } },
+  'google_compute_url_map.lb_redirect': { type: 'google_compute_url_map', kind: 'load balancer HTTP redirect map', match: { by: 'has_lb' } },
+  'google_compute_target_http_proxy.lb_redirect': { type: 'google_compute_target_http_proxy', kind: 'load balancer HTTP proxy', match: { by: 'has_lb' } },
+  'google_compute_global_forwarding_rule.lb_http': { type: 'google_compute_global_forwarding_rule', kind: 'load balancer HTTP forwarding rule', match: { by: 'has_lb' } },
+  'google_dns_record_set.lb': { type: 'google_dns_record_set', kind: 'DNS record', match: { by: 'lb_dns_domain' } },
+  'google_compute_security_policy.firewall': { type: 'google_compute_security_policy', kind: 'firewall policy', match: { by: 'firewall_service' } },
+  'google_dns_managed_zone.run_app': { type: 'google_dns_managed_zone', kind: 'private DNS zone', match: { by: 'has_private_calls' } },
+  'google_dns_record_set.run_app': { type: 'google_dns_record_set', kind: 'private DNS record', match: { by: 'has_private_calls' } },
+  'google_dns_record_set.run_app_wildcard': { type: 'google_dns_record_set', kind: 'private DNS record', match: { by: 'has_private_calls' } },
 };
 
 interface TofuStateResource {
@@ -183,8 +212,10 @@ interface TofuStateResource {
 /**
  * Compares the environment's OpenTofu state with the records copy. Each of the environment's own
  * resources is in the state under its row id (`for_each` over the records: infra/opentofu); read
- * replicas under `<database id>/<replica name>`. A resource in the state that the copy has no
- * applied record of is "unknown": a plan built from the rebuilt records would delete it.
+ * replicas under `<database id>/<replica name>`; load balancer parts, firewall policies and the
+ * private DNS zone under their service id, domain name or environment count. A resource in the
+ * state that the copy has no applied record of is "unknown": a plan built from the rebuilt records
+ * would delete it.
  */
 export function compareStateWithRecords(
   state: { bytes: Buffer | string; generation: string } | null, records: EnvironmentRecords,
@@ -203,7 +234,25 @@ export function compareStateWithRecords(
   if (!parsed || typeof parsed !== 'object' || (parsed.resources !== undefined && !Array.isArray(parsed.resources))) {
     return { ...base, unknownResources: [], unreadable: true };
   }
-  const applied = new Map(records.resources.filter(resource => resource.appliedSpec).map(resource => [resource.id.toLowerCase(), resource]));
+  const appliedList = records.resources.filter(resource => resource.appliedSpec);
+  const applied = new Map(appliedList.map(resource => [resource.id.toLowerCase(), resource]));
+  const appliedLbDomains = new Set<string>();
+  const appliedLbDnsDomains = new Set<string>();
+  for (const resource of appliedList) {
+    if (resource.type !== 'service') continue;
+    const domains = serviceLoadBalancerDomains(resource.appliedSpec);
+    const dnsZone = typeof (resource.appliedSpec as { dnsZone?: unknown }).dnsZone === 'string'
+      && (resource.appliedSpec as { dnsZone: string }).dnsZone.trim() !== '';
+    for (const domain of domains) {
+      const normalized = domain.toLowerCase();
+      appliedLbDomains.add(normalized);
+      if (dnsZone) appliedLbDnsDomains.add(normalized);
+    }
+  }
+  const hasLb = appliedLbDomains.size > 0;
+  const hasPrivateCalls = environmentHasPrivateServiceCalls(
+    appliedList.map(resource => ({ resourceType: resource.type, spec: resource.appliedSpec })),
+  );
   const unknown: string[] = [];
   for (const resource of (parsed.resources ?? []) as TofuStateResource[]) {
     if (resource?.mode !== 'managed' || typeof resource.type !== 'string' || typeof resource.name !== 'string') continue;
@@ -213,12 +262,51 @@ export function compareStateWithRecords(
       const key = typeof instance?.index_key === 'string' ? instance.index_key.toLowerCase() : '';
       const attributes = instance?.attributes ?? {};
       // An alert policy's and an uptime check's `name` is a path with Google's id: their display name reads better.
-      const native = String(attributes.display_name ?? attributes.name ?? attributes.secret_id ?? key);
-      const [rowId, replica] = key.split('/');
-      const known = applied.get(rowId ?? '');
-      const knownHere = known && known.type === block.recordType && (resource.name !== 'read_replicas' ||
-        (Array.isArray((known.appliedSpec as { readReplicas?: unknown }).readReplicas) &&
-          ((known.appliedSpec as { readReplicas: { name?: unknown }[] }).readReplicas).some(entry => entry?.name === replica)));
+      const native = String(attributes.display_name ?? attributes.name ?? attributes.secret_id ?? (key || (instance?.index_key ?? '')));
+      let knownHere = false;
+      switch (block.match.by) {
+        case 'row': {
+          const known = applied.get(key);
+          knownHere = Boolean(known && known.type === block.match.recordType);
+          break;
+        }
+        case 'replica': {
+          const [rowId, replica] = key.split('/');
+          const known = applied.get(rowId ?? '');
+          knownHere = Boolean(
+            known && known.type === 'database'
+            && Array.isArray((known.appliedSpec as { readReplicas?: unknown }).readReplicas)
+            && ((known.appliedSpec as { readReplicas: { name?: unknown }[] }).readReplicas).some(entry => entry?.name === replica),
+          );
+          break;
+        }
+        case 'lb_service': {
+          const known = applied.get(key);
+          knownHere = Boolean(known && known.type === 'service' && serviceLoadBalancerDomains(known.appliedSpec).length > 0);
+          break;
+        }
+        case 'firewall_service': {
+          const known = applied.get(key);
+          knownHere = Boolean(
+            known && known.type === 'service'
+            && serviceLoadBalancerDomains(known.appliedSpec).length > 0
+            && serviceFirewall(known.appliedSpec) !== null,
+          );
+          break;
+        }
+        case 'lb_domain':
+          knownHere = appliedLbDomains.has(key);
+          break;
+        case 'lb_dns_domain':
+          knownHere = appliedLbDnsDomains.has(key);
+          break;
+        case 'has_lb':
+          knownHere = hasLb;
+          break;
+        case 'has_private_calls':
+          knownHere = hasPrivateCalls;
+          break;
+      }
       if (!knownHere) unknown.push(`${block.kind} ${native}`);
     }
   }
@@ -227,7 +315,7 @@ export function compareStateWithRecords(
 
 /** Why a copy that is older than the state cannot be rebuilt (names what would be deleted). */
 export function rebuildUnknownResourcesRefusal(names: readonly string[]): string {
-  return `The OpenTofu state of this environment holds resources this records copy does not know: ${names.join(', ')}. ` +
+  return `Soldeck's records of this environment hold resources this records copy does not know: ${names.join(', ')}. ` +
     'The copy was written before they were made, so the first change after a rebuild would delete them. Nothing was rebuilt. ' +
     'If the install that wrote it still runs, let it finish its work so it writes a new copy, then read the bucket again.';
 }
@@ -237,16 +325,16 @@ export function rebuildNewerElsewhereRefusal(bucket: string): string {
 }
 
 export const REBUILD_STATE_UNREADABLE_REFUSAL =
-  'The OpenTofu state next to this records copy cannot be read, so Soldeck cannot check that the copy knows every resource in it. Nothing was rebuilt.';
+  'Soldeck\'s records next to this records copy cannot be read, so Soldeck cannot check that the copy knows every resource in them. Nothing was rebuilt.';
 
 export const REBUILD_NO_STATE_REFUSAL =
-  'This records copy says resources were applied, but there is no OpenTofu state next to it. ' +
-  'A rebuild would plan to create them again, so nothing was rebuilt.';
+  'This records copy says resources were applied, but Soldeck\'s records are missing next to it. ' +
+  'A rebuild would try to create them again, so nothing was rebuilt.';
 
 /** The confirmation asked when the state changed after the copy was written (no unknown resource). */
 export const REBUILD_STATE_CHANGED_CONFIRMATION =
-  'The OpenTofu state changed after this records copy was written, so the copy may hold older settings than Google Cloud has. ' +
-  'It knows every resource in the state. The first change after the rebuild waits for your approval and shows every difference.';
+  'Soldeck\'s records of this environment changed after this records copy was written, so the copy may hold older settings than Google Cloud has. ' +
+  'It knows every resource in those records. The first change after the rebuild waits for your approval and shows every difference.';
 
 /** Refusal of a rebuild request that did not confirm `REBUILD_STATE_CHANGED_CONFIRMATION`. */
 export const REBUILD_STATE_CHANGED_REFUSAL =
@@ -320,9 +408,9 @@ export function recordsCopyLiveness(signs: {
 }
 
 const SIGN_TEXT: Record<RecordsCopyLivenessSign, string> = {
-  state_lock: 'holds the OpenTofu lock of this environment',
-  heartbeat: 'wrote its install marker',
-  object_update: 'wrote to this environment\'s state folder',
+  state_lock: 'is currently changing this environment',
+  heartbeat: 'reported in as running',
+  object_update: 'updated this environment\'s records',
   resource_created: 'created a resource of this environment',
 };
 

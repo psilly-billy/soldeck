@@ -143,7 +143,7 @@ export function RecordsCopiesPanel({ targetId, disconnected }: { targetId: strin
               {rebuilt.notes.map(note => <span key={note}>{note}</span>)}
               <span>
                 {REBUILD_NEXT_STEP}{' '}
-                <Link href="/settings#install" className="font-medium text-foreground underline underline-offset-2">Open Settings → Install</Link>
+                <Link href="/settings#install" className="font-medium text-foreground underline underline-offset-2">Open Soldeck settings → Install</Link>
               </span>
             </span>
           </InlineAlert>
@@ -176,7 +176,7 @@ export function RecordsCopiesPanel({ targetId, disconnected }: { targetId: strin
                     {recordsCopyLivenessText(copy.live, copy.installId, when)}
                   </p>
                   {!copy.stateFound && !copy.refusal && (
-                    <p className="text-muted-foreground">No OpenTofu state was found next to this copy: Soldeck has not applied anything in it yet.</p>
+                    <p className="text-muted-foreground">No applied records were found next to this copy: Soldeck has not applied anything in it yet.</p>
                   )}
                   {copy.alsoIn.length > 0 && (
                     <p className="text-muted-foreground">

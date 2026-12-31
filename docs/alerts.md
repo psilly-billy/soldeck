@@ -19,7 +19,7 @@ Create Google Cloud Monitoring alerts in an environment so Google emails you whe
 6. Under **Email addresses**, enter 1 to 5 email addresses, one per line.
 7. Choose **Create Alert**. Soldeck previews the change and applies it (or waits for your approval in a Protected environment or one that reviews changes).
 
-Only services, jobs and databases Soldeck created in the same environment can be chosen. Deleting a service, job or database removes every alert watching it automatically in the same change, and the preview says so.
+Only services, jobs and databases Soldeck created in the same environment that already exist in Google Cloud can be chosen: if a new resource's change has not been applied yet, apply it first and then add the alert. Deleting a service, job or database removes every alert watching it automatically in the same change, and the preview says so.
 
 ## Conditions and defaults
 
@@ -28,17 +28,22 @@ Each condition watches one metric or check in Google Cloud Monitoring:
 | Resource kind | Condition | What Google checks | Allowed values | Default |
 |---|---|---|---|---|
 | **Service** | **Not answering** (`uptime`) | Google opens the service every minute from three places and fires when it does not answer with success from more than one of them for 5 minutes. | Optional **Path** starting with `/` (up to 200 characters, no `?`, `#` or spaces). | `/` |
-| **Service** | **Server errors** (`error_rate`) | Share of requests answered with a 5xx server error over 5 minutes. | Whole number `1` to `100` `%`. | `5%` |
+| **Service** | **Server errors** (`error_rate`) | Share of requests answered with a 5xx server error over 5 minutes. When traffic is low, even a single failed request can cross the threshold and fire the alert. | Whole number `1` to `100` `%`. | `5%` |
 | **Service** | **Slow responses** (`latency`) | Slowest 5% of requests (95th percentile response time) over 5 minutes. | Whole number `100` to `60000` `ms`. | `2000 ms` |
 | **Job** | **Failed run** (`failed_run`) | Fires when a run of the Cloud Run job ends in failure. | None. | No threshold |
-| **Database** | **High CPU** (`cpu`) | Cloud SQL CPU utilisation over 5 minutes. | Whole number `1` to `100` `%`. | `80%` |
-| **Database** | **High memory** (`memory`) | Cloud SQL memory utilisation over 5 minutes. | Whole number `1` to `100` `%`. | `90%` |
-| **Database** | **Disk filling up** (`disk`) | Cloud SQL disk utilisation over 5 minutes. | Whole number `1` to `100` `%`. | `85%` |
+| **Database** | **High CPU** (`cpu`) | Cloud SQL CPU utilisation of the primary instance over 5 minutes (read replicas are not watched). | Whole number `1` to `100` `%`. | `80%` |
+| **Database** | **High memory** (`memory`) | Cloud SQL memory utilisation of the primary instance over 5 minutes (read replicas are not watched). | Whole number `1` to `100` `%`. | `90%` |
+| **Database** | **Disk filling up** (`disk`) | Cloud SQL disk utilisation of the primary instance over 5 minutes (read replicas are not watched). | Whole number `1` to `100` `%`. | `85%` |
 
-Uptime checks run from Google's checkers on the internet:
+Uptime checks run from Google's checkers on the internet (Oregon, Virginia and Europe):
 
-- An **Internal** service cannot have an uptime check because Google's internet checkers cannot reach it. Soldeck disables **Not answering** and explains why.
-- An **Authenticated** service set to **Only answer on these domains** cannot have an uptime check because the check can sign in only on the `run.app` address. Make it **Public**, let it answer on its `run.app` address too, or watch **Server errors** instead.
+- **Which address the check opens.** By default, **Not answering** opens the service's `run.app` address (signing in as Google's monitoring agent when the service is **Authenticated**). It opens a custom domain only when **Only answer on these domains** is turned on, and then it opens only the service's alphabetically first domain over HTTPS. Unless **Only answer on these domains** is on, a custom domain (or its DNS or certificate) can be down without this alert firing; with **Only answer on these domains** on, other domains beyond the alphabetically first one are not checked.
+- **Firewall rules on a service that answers only on its domains.** When **Only answer on these domains** is on, the uptime check goes through the load balancer, so **Firewall rules** can block Google's checkers (for example, rules that block by IP range or block countries that include Oregon, Virginia or Europe) and make **Not answering** fire even while the service is healthy. If that happens, allow Google's checkers through the rules, turn off **Only answer on these domains** so the check uses the `run.app` address instead, or watch **Server errors** instead.
+- **An Internal service cannot have an uptime check** because Google's internet checkers cannot reach it. Soldeck disables **Not answering** and explains why.
+- **An Authenticated service set to Only answer on these domains cannot have an uptime check** because the check can sign in only on the `run.app` address. Make it **Public**, let it answer on its `run.app` address too, or watch **Server errors** instead.
+- **Service changes that would break a watching uptime alert are refused.** While a **Not answering** alert watches a service, Soldeck refuses to change that service to **Internal** or to turn on **Only answer on these domains** while it is **Authenticated**. Delete the uptime alert first, then change the service.
+
+For databases, alerts watch the primary Cloud SQL instance only, not its read replicas.
 
 ## Who gets the email
 
@@ -85,7 +90,9 @@ Alerts are listed in the **Alerts** section on the environment's **Resources** t
 |---|---|
 | **Create Alert** or **Add alert** is disabled with a permission message | Your Google account lacks `monitoring.alertPolicies.create` in the project. Grant Monitoring Editor or Admin on the **Access** tab. |
 | **Not answering** is disabled for a service | Uptime checks require a service reachable from the internet (and **Public** if **Only answer on these domains** is on). Read the reason under the Condition picker, or choose **Server errors** or **Slow responses** instead. |
-| A service, job or database is not in **What to watch** | Only services, jobs and databases Soldeck created in this environment can be chosen. External resources and adopted services are not supported. |
+| A service, job or database is not in **What to watch** or saving the alert is refused because the resource is not set up yet | Only services, jobs and databases Soldeck created in this environment that already exist in Google Cloud can be watched. Apply the resource's change first, then add the alert. External resources and adopted services are not supported. |
+| Saving a service change is refused because an uptime alert watches it | Changing a service to **Internal**, or turning on **Only answer on these domains** while it is **Authenticated**, would break its **Not answering** check. Delete the uptime alert first, then save the service change. |
+| **Not answering** fires while a service with **Firewall rules** and **Only answer on these domains** is healthy | Google's uptime checkers run from Oregon, Virginia and Europe through the load balancer and may be blocked by the firewall rules. Allow Google's checkers, let the service answer on its `run.app` address too, or watch **Server errors** instead. |
 | An email address is refused | Enter 1 to 5 valid email addresses, one per line. |
 
 More: [Fix a change that waits or failed](fix-changes.md).

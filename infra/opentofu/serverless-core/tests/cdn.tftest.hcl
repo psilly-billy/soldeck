@@ -87,7 +87,15 @@ run "static_with_default_lifetime" {
       google_compute_backend_service.lb["web"].cdn_policy[0].cache_key_policy[0].include_query_string == true &&
       length(google_compute_backend_service.lb["web"].cdn_policy[0].negative_caching_policy) == 0
     )
-    error_message = "The cache key must be Google's default (host, protocol, query string), and negative caching left to Google."
+    error_message = "The cache key must be Google's default (host, protocol, query string), with no error lifetimes of its own."
+  }
+
+  assert {
+    condition = (
+      google_compute_backend_service.lb["web"].cdn_policy[0].serve_while_stale == 0 &&
+      google_compute_backend_service.lb["web"].cdn_policy[0].negative_caching == false
+    )
+    error_message = "A stale copy must never be served (also not while the service is down), and error answers must not be cached."
   }
 }
 
@@ -150,6 +158,14 @@ run "marked_uses_the_service_headers" {
       google_compute_backend_service.lb["web"].cdn_policy[0].max_ttl == 0
     )
     error_message = "Only what the service marks must use its headers, with every lifetime 0 so none of the static mode's is sent again."
+  }
+
+  assert {
+    condition = (
+      google_compute_backend_service.lb["web"].cdn_policy[0].serve_while_stale == 0 &&
+      google_compute_backend_service.lb["web"].cdn_policy[0].negative_caching == false
+    )
+    error_message = "Also with the service's own headers, a stale copy must never be served and error answers must not be cached."
   }
 }
 

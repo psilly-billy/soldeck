@@ -18,8 +18,9 @@ export class FakeLoadBalancerAdapter implements LoadBalancerPort, CdnCachePort {
   readonly cacheClears: { projectId: string; environmentId: string; hosts: string[] }[] = [];
 
   /** Accepted at once: the fake cloud caches nothing. */
-  async clearCache(target: LoadBalancerTarget, hosts: readonly string[]): Promise<void> {
+  async clearCache(target: LoadBalancerTarget, hosts: readonly string[]) {
     this.cacheClears.push({ projectId: target.projectId, environmentId: target.environmentId, hosts: [...hosts] });
+    return { notCleared: [] };
   }
 
   constructor(private readonly now: () => number = Date.now) {}

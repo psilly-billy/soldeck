@@ -4,7 +4,9 @@
  * appear here: an unchecked one would always read as missing. `null` means Soldeck can't tell in
  * advance (for example bucket settings, which Google decides per bucket), so nothing is disabled.
  */
-import { NETWORK_CLEANUP_PERMISSION, PUBSUB_TOPIC_PERMISSION } from '../../../../../packages/core/src/gcp-permissions';
+import {
+  ALERT_DELETE_PERMISSION, NETWORK_CLEANUP_PERMISSION, PUBSUB_TOPIC_PERMISSION, TOPIC_DELETE_PERMISSION,
+} from '../../../../../packages/core/src/gcp-permissions';
 import { ALERT_PERMISSION } from '../../../../../packages/core/src/alerts';
 import type { ManageableKind, ResourceKind } from './model';
 
@@ -38,8 +40,8 @@ export const DELETE_PERMISSION: Record<ResourceKind, string> = {
   database: 'cloudsql.instances.delete',
   secret: 'secretmanager.secrets.delete',
   bucket: 'storage.buckets.delete',
-  topic: PUBSUB_TOPIC_PERMISSION,
-  alert: ALERT_PERMISSION,
+  topic: TOPIC_DELETE_PERMISSION,
+  alert: ALERT_DELETE_PERMISSION,
   // A Cloud Scheduler job made outside Soldeck: listed, and deleted through "Delete from Google Cloud".
   schedule: 'cloudscheduler.jobs.delete',
 };

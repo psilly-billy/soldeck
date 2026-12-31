@@ -527,6 +527,97 @@ describe('LiveActivityBar', () => {
     fireEvent.click(screen.getByRole('button', { name: /View all activity/ }));
     expect(openActivity).toHaveBeenCalledWith(undefined);
   });
+
+  it('offers "Edit and try again" on a failed resource change and opens its edit form', () => {
+    const nowIso = new Date().toISOString();
+    const failedChange = {
+      id: 'chg-fail-1',
+      organizationId: 'org-1',
+      environmentId: 'env-1',
+      resourceId: 'svc-1',
+      action: 'plan_apply' as const,
+      status: 'failed' as const,
+      diffSummary: null,
+      planOutput: null,
+      confirmedAt: null,
+      errorMessage: 'Image could not be pulled.',
+      createdAt: nowIso,
+      completedAt: nowIso,
+    };
+    const serviceResource = {
+      key: 'managed:svc-1',
+      id: 'svc-1',
+      origin: 'managed' as const,
+      kind: 'service' as const,
+      name: 'web',
+      region: 'us-central1',
+      status: 'failed',
+      tone: 'danger' as const,
+      statusLabel: 'Failed',
+      consoleUrl: null,
+      updatedAt: nowIso,
+      provisioned: false,
+      busy: false,
+      lastError: 'Image could not be pulled.',
+    };
+    const failedItem: LiveItem = {
+      id: `change:${failedChange.id}`,
+      source: 'change',
+      recordId: failedChange.id,
+      title: 'Update Service web',
+      subject: 'web',
+      status: 'failed',
+      statusLabel: 'Failed',
+      phase: 'failed',
+      tone: 'danger',
+      steps: [],
+      startedAt: nowIso,
+      completedAt: nowIso,
+      errorMessage: 'Image could not be pulled.',
+      diff: null,
+      detail: null,
+      detailLabel: null,
+      confirmation: null,
+    };
+    const openForm = vi.fn();
+    vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} });
+    useWorkspaceMock.mockReturnValue({
+      scope: 'environment',
+      liveItems: [failedItem],
+      activeItems: [],
+      openActivity: vi.fn(),
+      changes: [failedChange],
+      resources: [serviceResource],
+      openForm,
+      locked: false,
+      lockReason: null,
+      environment: { name: 'production', protectionTier: 'standard' },
+      refresh: vi.fn(),
+    });
+    render(<LiveActivityBar />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit and try again' }));
+    expect(openForm).toHaveBeenCalledWith('service', serviceResource);
+
+    // A failed destroy change does not offer "Edit and try again".
+    cleanup();
+    const destroyChange = { ...failedChange, id: 'chg-fail-2', action: 'destroy' as const };
+    const destroyItem: LiveItem = { ...failedItem, id: `change:${destroyChange.id}`, recordId: destroyChange.id };
+    useWorkspaceMock.mockReturnValue({
+      scope: 'environment',
+      liveItems: [destroyItem],
+      activeItems: [],
+      openActivity: vi.fn(),
+      changes: [destroyChange],
+      resources: [serviceResource],
+      openForm,
+      locked: false,
+      lockReason: null,
+      environment: { name: 'production', protectionTier: 'standard' },
+      refresh: vi.fn(),
+    });
+    render(<LiveActivityBar />);
+    expect(screen.queryByRole('button', { name: 'Edit and try again' })).toBeNull();
+  });
 });
 
 describe('links to removed pages & Activity filters', () => {

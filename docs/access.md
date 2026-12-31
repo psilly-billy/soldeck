@@ -63,9 +63,15 @@ Under **Advanced: IAM bindings & service accounts**, **Project IAM bindings** li
 |---|---|
 | **Viewer** | `roles/viewer` |
 | **Developer** | Viewer, plus `roles/run.developer`, `roles/cloudsql.client`, `roles/secretmanager.secretAccessor`, `roles/secretmanager.secretVersionAdder`, `roles/storage.objectAdmin`, `roles/logging.viewer` |
-| **Admin** | Viewer and `roles/logging.viewer`, plus `roles/run.admin`, `roles/cloudsql.admin`, `roles/secretmanager.admin`, `roles/storage.admin`, `roles/artifactregistry.admin`, `roles/serviceusage.serviceUsageAdmin`, `roles/iam.serviceAccountUser` |
+| **Admin** | Viewer and `roles/logging.viewer`, plus `roles/run.admin`, `roles/cloudsql.admin`, `roles/secretmanager.admin`, `roles/storage.admin`, `roles/artifactregistry.admin`, `roles/serviceusage.serviceUsageAdmin`, `roles/iam.serviceAccountUser`, `roles/iam.serviceAccountAdmin`, `roles/compute.networkAdmin`, `roles/compute.loadBalancerAdmin`, `roles/compute.securityAdmin`, `roles/servicenetworking.networksAdmin`, `roles/dns.admin`, `roles/cloudscheduler.admin`, `roles/pubsub.admin`, `roles/monitoring.editor` and `roles/cloudbuild.builds.editor` |
 
-No preset contains Owner or Editor; granting or revoking either always asks first. The Admin preset includes `roles/iam.serviceAccountUser`, which lets a member run code as any service account in the project, so adding someone as Admin asks too.
+No preset contains Owner or Editor; granting or revoking either always asks first. The Admin preset includes `roles/iam.serviceAccountUser`, `roles/iam.serviceAccountAdmin` and `roles/cloudbuild.builds.editor`, which can raise a member's own access, so adding someone as Admin asks too.
+
+Admin still does not include the role that changes project access (`roles/resourcemanager.projectIamAdmin`), because whoever holds it can give themselves any role, including Owner. Without it, a person cannot attach a service or job to a database (that grants the workload's Cloud SQL role on the project's access policy, which needs `resourcemanager.projects.setIamPolicy`); the database form shows this and disables saving when a new workload is chosen.
+
+A member who was given Admin before this version holds only the earlier roles and shows as **Custom** until Admin is granted again.
+
+Saving a resource also checks the supporting permissions the change needs so the form disables Save upfront instead of Google refusing part way through: `iam.serviceAccounts.create` for a new service or job (and for a job's first schedule), `cloudscheduler.jobs.create` and `run.jobs.setIamPolicy` for a job's first schedule, `compute.networks.create` and `servicenetworking.services.addPeering` for an environment's first database, `resourcemanager.projects.setIamPolicy` when attaching a new service or job to a database, and `dns.managedZones.create` (plus `compute.networks.create` if the environment has no private network yet) when giving an Internal service the environment's first caller. See [Safety and permissions](safety-and-permissions.md) for the full list.
 
 ### Warnings you may be asked to confirm
 

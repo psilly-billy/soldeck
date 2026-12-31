@@ -46,18 +46,18 @@ Find the page you need: start from the path for what you want to do, or look a p
 |---|---|
 | [Work with projects and environments](projects.md) | The Projects page, creating a project, environments, the tabs, Activity, tearing down |
 | [Disconnect, delete or restore a project](project-removal.md) | Disconnect versus delete, what each asks, deleted projects, projects you can no longer reach |
-| [Deploy and run services](services.md) | Cloud Run services: creating, deploying, traffic, rollback, custom domains, logs and metrics |
+| [Deploy and run services](services.md) | Cloud Run services: creating, deploying, traffic, rollback, private calls, custom domains, firewall rules, caching, logs and metrics |
 | [Choose an image to deploy](images-and-registries.md) | Image names, Artifact Registry, Docker Hub, ghcr.io and quay.io, tags and digests |
 | [Keep old images and revisions from piling up](image-cleanup.md) | Image cleanup: what is kept, what is deleted, permissions |
-| [Run jobs and schedules](jobs-and-schedules.md) | Cloud Run jobs: creating, running, run history, cron schedules |
-| [Create and run databases](databases.md) | Cloud SQL for PostgreSQL: creating, connecting, users, backups, restore, clone, replicas, deleting |
+| [Run jobs and schedules](jobs-and-schedules.md) | Cloud Run jobs: creating, running, run history, cron schedules and time zones |
+| [Create and run databases](databases.md) | Cloud SQL for PostgreSQL and MySQL: creating, connecting, users, backups, restore, clone, replicas, deleting |
 | [Create and manage buckets](buckets.md) | Cloud Storage buckets: creating, giving a service access, emptying and deleting |
 | [Store and use secrets](secrets.md) | Secret Manager secrets: creating, setting and rotating a value, how a value reaches a service |
 | [Pub/Sub topics](topics.md) | Pub/Sub topics: creating, publishers, push and pull delivery, variables and fixed settings |
 | [Alerts and uptime checks](alerts.md) | Cloud Monitoring alerts and uptime checks for services, jobs and databases, emailed by Google |
 | [See and change who has access to a project](access.md) | Who has access to a project, roles and service accounts |
 | [Turn Google Cloud APIs on and off](apis.md) | The project's Google Cloud APIs, and the ones Soldeck turns on by itself |
-| [Check what your project costs](billing-and-cost.md) | The cost scan estimate, budgets, and where to see actual spend |
+| [Check what your project costs](billing-and-cost.md) | The cost scan estimate, monthly budget alerts, and where to see actual spend |
 | [Deploy from GitHub](github-deploys.md) | Deploying a repository, what a build creates, how Soldeck picks up pushes |
 | [Read the project map](project-map.md) | The diagram of a project and how to read it |
 | [Blueprints: launch a ready-made set of resources](blueprints.md) | The four ready-made sets of resources and what each creates |
@@ -146,6 +146,7 @@ Short records of why Soldeck is built the way it is.
 | [ADR 0030](adr/0030-an-alert-is-a-resource-that-watches-one-other.md) | An alert is a seventh kind of resource: it watches one service, job or database for one of a short list of conditions and emails up to five people, with Cloud Monitoring doing the watching |
 | [ADR 0031](adr/0031-firewall-rules-are-a-setting-of-a-service-with-domains.md) | A service with domains can have firewall rules as a setting: allow or block by address or country and limit requests per address, enforced by one Cloud Armor policy per service on the load balancer |
 | [ADR 0032](adr/0032-caching-is-a-setting-of-a-public-service-with-domains.md) | A Public service with domains can cache its answers with Cloud CDN as a setting, in one of two modes; it is refused with sign-in and with firewall rules, and clearing the cache is an operation |
+| [ADR 0033](adr/0033-a-save-is-checked-against-what-the-change-makes-and-a-deleted-workload-is-forgotten.md) | Save is disabled unless the account holds every permission the change needs, the Admin preset holds the roles Soldeck uses, and a deleted service or job is removed from everything it was attached to |
 
 ## Project pages
 

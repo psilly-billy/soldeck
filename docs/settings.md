@@ -74,6 +74,7 @@ The webhook secret itself is never in `.env`: the worker reads it from the Secre
 
 | Variable | Default | Purpose |
 |---|---|---|
+| `SOLDECK_STATE_BUCKET` | unset (uses `<project-id>-soldeck-state`) | Legacy override that points Soldeck at a single shared records bucket instead of one per project. Kept for older installs; leave unset on new installs. |
 | `SOLDECK_WORK_DIR` | `soldeck-work` in the system temp folder | Folder where the worker creates the temporary working folder for each OpenTofu run. |
 | `SOLDECK_ARTIFACT_REPOSITORY` | `soldeck` | The Artifact Registry repository Soldeck builds images into. Soldeck also lists it as "Soldeck system". |
 | `SOLDECK_GITHUB_WEBHOOK_SERVICE` | `soldeck-github-webhook` | Comma-separated Cloud Run service names to list as "Soldeck system". |
@@ -111,6 +112,10 @@ You do not set these. They are listed so that every name the code reads appears 
 | `SOLDECK_PROVIDER_CACHE_DIR` | the test suite | Moves the OpenTofu provider cache (default `.local/opentofu-providers`). |
 | `SOLDECK_LOCK_HOLDER_DIR` | the test suite | Moves the notes of the records locks this computer holds (default `.local/tofu-lock-holders`). |
 | `SOLDECK_ROOT_ENV` | the browser smoke test | `off` leaves the root `.env` out, so the test server uses only its own settings. |
+| `SOLDECK_UPDATER` | `pnpm start`'s supervisor (`scripts/soldeck/launch.mjs`) | Marks that `pnpm start` is running under its updater supervisor so **Soldeck settings → Updates** can offer **Update**. |
+| `SOLDECK_LAUNCHER_PROTOCOL` | `pnpm start`'s supervisor (`scripts/soldeck/launch.mjs`) | Protocol version used between the supervisor and `pnpm start` during an in-app update. |
+| `SOLDECK_UPDATE_TARGET` | `pnpm start`'s supervisor (`scripts/soldeck/launch.mjs`) | Target version tag handed to the next start during an in-app update so the build message reads "after the update". |
+| `SOLDECK_START_PID` | `pnpm start` (`scripts/soldeck/start.ts`) | Process ID of the running `pnpm start` so the web app can signal it to restart for an in-app update. |
 
 ## Commands
 

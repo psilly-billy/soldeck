@@ -63,7 +63,12 @@ A worker can be stopped while it changes Google Cloud: the computer crashes, los
 
 The Google provider records a new resource only once Google's create operation finishes. If that operation fails or takes longer than the provider waits (a Cloud SQL instance can), or OpenTofu is stopped while it waits, Google may still make the resource.
 
-Whenever a plan after such an apply wants to create a resource with a fixed name again, Soldeck asks Google for it by name. Labels alone do not prove that the change made it: a Cloud SQL clone, for example, copies its source's labels. So Soldeck takes the resource into the records with `tofu import` only when all of these hold:
+After such an apply, when a new plan wants to create a resource of one of eleven covered fixed-name kinds again, Soldeck asks Google for it by name:
+
+- **Eight kinds with a creation time (eligible for `tofu import`):** Cloud SQL instances, Cloud Storage buckets, Cloud Run services, Cloud Run jobs, Secret Manager secrets, global IP addresses, VPC networks and VPC subnets.
+- **Three kinds with no creation time (checked by name, never taken over automatically):** Pub/Sub topics, Cloud Scheduler jobs and service accounts.
+
+Other resource kinds (such as load balancer parts, firewall policies, DNS zones and alerts) are not covered by this check. Labels alone do not prove that the change made a resource: a Cloud SQL clone, for example, copies its source's labels. So Soldeck takes a covered resource into the records with `tofu import` only when all of these hold:
 
 - it carries this environment's and this install's ownership labels (by the same rule as everywhere else in Soldeck);
 - Google's creation time of the resource lies within the apply that tried to create it;
@@ -72,7 +77,7 @@ Whenever a plan after such an apply wants to create a resource with a fixed name
 That way the change can finish, trying again does not fail with "already exists", and deleting the resource in Soldeck deletes it in Google.
 
 - A resource of that name that is not this environment's is never taken over; the message names it.
-- One with this environment's labels that Soldeck cannot prove the change made is left alone too, and the message says that it may be a copy. That covers one made before or after that apply, and a kind with no creation time, such as a service account or a Cloud Scheduler job.
+- One with this environment's labels that Soldeck cannot prove the change made is left alone too, and the message says that it may be a copy. That covers one made before or after that apply, and a kind with no creation time, such as a service account, a Cloud Scheduler job or a Pub/Sub topic.
 - Soldeck asks only for names an unfinished change tried to create, so a new resource costs no extra step.
 
 ## How the preview is worded

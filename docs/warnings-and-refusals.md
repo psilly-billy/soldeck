@@ -32,6 +32,8 @@ When an action is allowed but risky, Soldeck asks "Are you sure?" and lists what
 | Only environment | You delete the only environment of a connected project. |
 | Expensive change | A change adds more than $100 a month to Soldeck's cost estimate (you can change the amount in **Soldeck settings → Expensive changes**), lets a database's storage grow with no limit, or adds a fixed charge Soldeck has no price for. Asked in every environment. See [Billing and cost](billing-and-cost.md#asking-before-an-expensive-change). |
 | Review changes off | You turn off **Review changes to resources before they are applied**, or create a Standard environment with it off. |
+| Takes effect before review | You write a new secret value in an environment that reviews changes (the value goes straight to Secret Manager before the follow-up change preview is reviewed; `runs_before_review`). |
+| Pull-through image repository | The first deploy of a `ghcr.io` or `quay.io` image in a project and region creates the remote repository `soldeck-ghcr` or `soldeck-quay` (`pull_through_repository`). |
 | Copied database | Soldeck sees another install working on the same environment, usually after a database was copied or restored. See [After a restore or copy of Soldeck's database](copied-database.md). |
 
 API clients get HTTP `409` with code `confirmation_required`; see [Answers for API clients](internals-records-and-reach.md#answers-for-api-clients).

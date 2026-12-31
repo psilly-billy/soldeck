@@ -7,7 +7,7 @@ Bring a lost install's environments back under Soldeck's management, from the co
 > - Use it when your database is lost with no backup, or another install is gone for good. With a backup, restore it instead.
 > - **Project settings → Connection → Read records bucket**, then **Rebuild this environment here**. Nothing changes in Google Cloud.
 > - Afterwards every change asks first, until **Soldeck settings → Install → This install replaces the original**. The first change always waits for your approval.
-> - Every kind of resource is then managed again: Cloud Run services and jobs, databases, buckets and secrets.
+> - Every kind of resource is then managed again: Cloud Run services and jobs, databases, buckets, secrets, Pub/Sub topics and alerts.
 
 ## When to use it
 
@@ -49,7 +49,7 @@ Each step is in Activity: **Rebuild environment from records: asked** (who asked
 
 Before it rebuilds, Soldeck reads the environment's OpenTofu state (`default.tfstate`) next to the copy and compares the two:
 
-- **The state holds a resource the copy does not know**: refused, and the refusal names those resources. The copy was written before they were made, so the first change after a rebuild would delete them. If the install that wrote it still runs, let it write a new copy, then read the bucket again.
+- **The state holds a resource the copy does not know**: refused, and the refusal names those resources (including load balancer parts, firewall rules and private DNS zones that the copy does not know about). The copy was written before they were made, so the first change after a rebuild would delete them. If the install that wrote it still runs, let it write a new copy, then read the bucket again.
 - **The state changed after the copy was written** (its generation is not the one the copy recorded), but the copy knows every resource in it: the copy may hold older settings than Google Cloud. The dialog asks you to tick a box to go on.
 - **The copy says resources were applied but there is no state**: refused. A rebuild would plan to create them all again.
 - **The state cannot be read**: refused.
@@ -85,7 +85,7 @@ A rebuild of a copy whose install was seen running records that time, so the tak
 
 ## "This is mine" and rebuilding
 
-**This is mine** takes over a single Cloud Run service. When the records bucket has a copy of the service's environment that can be rebuilt here, the claim is refused and points to **Rebuild this environment here**: a claim would leave the service owned by two OpenTofu states, while a rebuild brings back the whole environment. When the copy cannot be rebuilt here (a newer Soldeck, another region or bucket), the claim goes ahead and its preview says why the rebuild is not possible. Databases, buckets, secrets and jobs cannot be claimed one by one; they come back only with a rebuild of their environment. Without a records copy, manage them in the Google Cloud console.
+**This is mine** takes over a single Cloud Run service. When the records bucket has a copy of the service's environment that can be rebuilt here, the claim is refused and points to **Rebuild this environment here**: a claim would leave the service owned by two OpenTofu states, while a rebuild brings back the whole environment. When the copy cannot be rebuilt here (a newer Soldeck, another region or bucket), the claim goes ahead and its preview says why the rebuild is not possible. Databases, buckets, secrets, jobs, Pub/Sub topics and alerts cannot be claimed one by one; they come back only with a rebuild of their environment. Without a records copy, manage them in the Google Cloud console.
 
 ## Related pages
 

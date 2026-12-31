@@ -343,3 +343,121 @@ run "reject_domains_only_with_invokers" {
 
   expect_failures = [var.services]
 }
+
+# Removing one of several domains, or every domain of one of two services, is one change: the HTTPS
+# proxy and the URL map are updated in place, and the certificate, backend and endpoint group that go
+# are made before they are deleted (create_before_destroy), so Google never sees them deleted while the
+# proxy or the URL map still uses them. These runs apply both steps with the mock provider.
+run "removal_setup_two_services_with_domains" {
+  command = apply
+
+  variables {
+    services = {
+      web = {
+        name          = "web"
+        port          = 8080
+        cpu           = "1"
+        memory        = "512Mi"
+        min_instances = 0
+        max_instances = 3
+        ingress       = "public"
+        domains       = ["www.example.com", "example.com"]
+      }
+      api = {
+        name          = "api"
+        port          = 8080
+        cpu           = "1"
+        memory        = "512Mi"
+        min_instances = 0
+        max_instances = 3
+        ingress       = "public"
+        domains       = ["api.example.com"]
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      length(google_compute_managed_ssl_certificate.lb) == 3 &&
+      toset(keys(google_compute_backend_service.lb)) == toset(["web", "api"])
+    )
+    error_message = "The starting point must have three certificates and two backends."
+  }
+}
+
+run "removing_one_domain_keeps_the_others" {
+  command = apply
+
+  variables {
+    services = {
+      web = {
+        name          = "web"
+        port          = 8080
+        cpu           = "1"
+        memory        = "512Mi"
+        min_instances = 0
+        max_instances = 3
+        ingress       = "public"
+        domains       = ["example.com"]
+      }
+      api = {
+        name          = "api"
+        port          = 8080
+        cpu           = "1"
+        memory        = "512Mi"
+        min_instances = 0
+        max_instances = 3
+        ingress       = "public"
+        domains       = ["api.example.com"]
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      toset(keys(google_compute_managed_ssl_certificate.lb)) == toset(["example.com", "api.example.com"]) &&
+      length(google_compute_target_https_proxy.lb[0].ssl_certificates) == 2 &&
+      toset(keys(google_compute_backend_service.lb)) == toset(["web", "api"])
+    )
+    error_message = "Removing one domain must delete only its certificate and keep the proxy with the others."
+  }
+}
+
+run "removing_the_domains_of_one_service_keeps_the_other" {
+  command = apply
+
+  variables {
+    services = {
+      web = {
+        name          = "web"
+        port          = 8080
+        cpu           = "1"
+        memory        = "512Mi"
+        min_instances = 0
+        max_instances = 3
+        ingress       = "public"
+      }
+      api = {
+        name          = "api"
+        port          = 8080
+        cpu           = "1"
+        memory        = "512Mi"
+        min_instances = 0
+        max_instances = 3
+        ingress       = "public"
+        domains       = ["api.example.com"]
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      toset(keys(google_compute_backend_service.lb)) == toset(["api"]) &&
+      toset(keys(google_compute_region_network_endpoint_group.lb)) == toset(["api"]) &&
+      toset(keys(google_compute_managed_ssl_certificate.lb)) == toset(["api.example.com"]) &&
+      length(google_compute_url_map.lb[0].path_matcher) == 1 &&
+      google_compute_url_map.lb[0].default_url_redirect[0].host_redirect == "api.example.com"
+    )
+    error_message = "Removing one service's domains must delete only its backend, endpoint group and certificates."
+  }
+}

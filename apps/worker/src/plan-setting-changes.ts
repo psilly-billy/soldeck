@@ -852,6 +852,8 @@ function createLines(change: PlanResourceChange): string[] {
     if (field.setting === 'rangeSize' && pick(after, 'address_type') !== 'INTERNAL') return [];
     // Only a domain's record sits in the person's zone; the run.app records are in Soldeck's own zone, named by their label.
     if (field.setting === 'dnsZone' && change.name !== 'lb') return [];
+    // A job saved without a task timeout gets Google's default, which is not a value the person is still owed.
+    if (field.setting === 'taskTimeout' && maskAt(unknown, path) === true) return [];
     const value = field.read(pick(after, path));
     // CPU allocation is named only when it is not Cloud Run's default (CPU only while handling requests).
     if (field.setting === 'cpuAllocation' && value !== false) return [];

@@ -9,7 +9,8 @@ import { isUuid } from '../../core/src/applications';
 import { LoadBalancerError } from '../../core/src/load-balancer-domains';
 import { serviceLoadBalancerDomains } from '../../core/src/managed-resources';
 import {
-  CDN_CLEAR_DISCONNECTED, CDN_CLEAR_NOT_CACHED, serviceCdn, type CdnCachePort, type CdnCacheClearResponse,
+  CDN_CLEAR_DISCONNECTED, CDN_CLEAR_NOT_CACHED, cdnClearPartlyMessage, serviceCdn, type CdnCachePort, type CdnCacheClearResponse,
+  type CdnCacheNotCleared,
 } from '../../core/src/service-cdn';
 import { refuseHidden } from './project-reach';
 
@@ -47,19 +48,28 @@ export async function clearServiceCache(
   const hosts = serviceLoadBalancerDomains(row.appliedSpec);
   if (!serviceCdn(row.appliedSpec) || !hosts.length) throw new LoadBalancerError('conflict', CDN_CLEAR_NOT_CACHED);
   if (row.disconnected) throw new LoadBalancerError('conflict', CDN_CLEAR_DISCONNECTED);
-  const audit = (outcome: 'requested' | 'succeeded' | 'failed', extra: object = {}) => db.query(
+  const audit = (outcome: 'requested' | 'succeeded' | 'partial' | 'failed', extra: object = {}) => db.query(
     `INSERT INTO audit_log (organization_id, application_id, environment_id, cloud_target_id, actor, action, outcome, details)
      VALUES ($1, $2, $3, $4, $5, 'service_cache_clear', $6, $7)`,
     [actor.organizationId, row.applicationId, row.environmentId, row.cloudTargetId, actor.actor, outcome,
       { resourceId: serviceId, name: row.name, projectId: row.projectId, hosts, ...extra }],
   );
   await audit('requested');
+  let notCleared: CdnCacheNotCleared[];
   try {
-    await port.clearCache({ organizationId: actor.organizationId, environmentId: row.environmentId, projectId: row.projectId }, hosts);
+    ({ notCleared } = await port.clearCache({ organizationId: actor.organizationId, environmentId: row.environmentId, projectId: row.projectId }, hosts));
   } catch (error) {
     await audit('failed', error instanceof LoadBalancerError ? { code: error.code, message: error.message } : {});
     throw error;
   }
-  await audit('succeeded');
-  return { hosts, requestedAt: new Date(now()).toISOString() };
+  const requestedAt = new Date(now()).toISOString();
+  if (!notCleared.length) {
+    await audit('succeeded');
+    return { hosts, requestedAt };
+  }
+  // Some domains were cleared and some were not: the answer and the Activity entry name both.
+  const cleared = hosts.filter(host => !notCleared.some(entry => entry.host === host));
+  const message = cdnClearPartlyMessage(cleared, notCleared);
+  await audit('partial', { cleared, notCleared, message });
+  return { hosts: cleared, requestedAt, notCleared, message };
 }

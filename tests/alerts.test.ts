@@ -155,6 +155,9 @@ describe('the Alert spec', () => {
     const domains = { domains: ['www.example.com', 'example.com'], domainsOnly: true };
     expect(uptimeCheckTarget(spec({ ...domains, allowUnauthenticated: true }))).toEqual({ kind: 'domain', host: 'example.com' });
     expect(uptimeCheckProblem(spec(domains))).toBe(UPTIME_SIGNED_IN_DOMAINS_ONLY);
+    // A stored spec need not be in order; the module checks the alphabetically first domain.
+    expect(uptimeCheckTarget({ ...service, name: 'web', ...domains, domains: ['www.example.com', 'b.example.com'], allowUnauthenticated: true }))
+      .toEqual({ kind: 'domain', host: 'b.example.com' });
     expect(uptimeCheckProblem(null)).toBeNull();
   });
 

@@ -124,8 +124,9 @@ describe('what counts as a schedule', () => {
   test('the delete permission is asked about, and never changes what an Owner reads', () => {
     expect(EXTERNAL_RESOURCE_DELETE_PERMISSION.schedule).toBe('cloudscheduler.jobs.delete');
     expect(ALL_CHECKED_PERMISSIONS).toContain('cloudscheduler.jobs.delete');
-    // Listing is not gated, so it is not asked about.
-    expect(ALL_CHECKED_PERMISSIONS.some(permission => permission.startsWith('cloudscheduler.') && permission !== 'cloudscheduler.jobs.delete')).toBe(false);
+    // Listing is not gated, so it is not asked about. Creating is: saving a job with a schedule needs it.
+    expect(ALL_CHECKED_PERMISSIONS.filter(permission => permission.startsWith('cloudscheduler.')).sort())
+      .toEqual(['cloudscheduler.jobs.create', 'cloudscheduler.jobs.delete']);
     // It belongs to no capability: a project that lacks only this one still reads "full control".
     expect(GCP_CAPABILITY_IDS.flatMap(id => [...GCP_CAPABILITIES[id].view, ...GCP_CAPABILITIES[id].manage])).not.toContain('cloudscheduler.jobs.delete');
     const without = summarizeProjectAccess('p', ALL_CHECKED_PERMISSIONS.filter(permission => permission !== 'cloudscheduler.jobs.delete'), 'you@example.com');

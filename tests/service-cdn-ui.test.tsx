@@ -441,7 +441,7 @@ describe('Service detail page caching summary and Clear the cache', () => {
 
     const dialog = await screen.findByRole('dialog');
     expect(dialog.textContent).toContain(
-      "Google drops every cached copy for this service's domains. The next visitors are served by the service again. Google allows only a few of these a minute.",
+      "Google drops every cached copy for this service's domains. The next visitors are served by the service again. Google limits how often you can clear the cache; if it refuses, wait a minute and try again.",
     );
 
     const confirmButton = within(dialog).getByRole('button', { name: 'Clear the cache' });
@@ -452,6 +452,45 @@ describe('Service detail page caching summary and Clear the cache', () => {
     resolveClear(Response.json({ hosts: ['example.com'], requestedAt: '2026-12-31T10:05:00.000Z' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(screen.getByTestId('service-cdn-clear-success').textContent).toBe(CDN_CLEAR_NOTE);
+  });
+
+  test('shows the partial-clear message instead of the plain success note when some domains were not cleared', async () => {
+    const partialMessage = 'Google is dropping the cached copies of example.com, but not of www.example.com. Google is already clearing many cached copies in this project. Try again in a minute.';
+    stubAccess({
+      extraFetch: url => {
+        if (url.endsWith('/cache-clear')) {
+          return Response.json({
+            hosts: ['example.com'],
+            requestedAt: '2026-12-31T10:05:00.000Z',
+            notCleared: [{ host: 'www.example.com', code: 'rate_limited', message: 'Google is already clearing many cached copies in this project. Try again in a minute.' }],
+            message: partialMessage,
+          });
+        }
+        return Response.json(lbResponse({
+          domains: [
+            { domain: 'example.com', certificate: 'active', detail: null },
+            { domain: 'www.example.com', certificate: 'active', detail: null },
+          ],
+        }));
+      },
+    });
+    const applied = specOf('site', { allowUnauthenticated: true, domains: ['example.com', 'www.example.com'], cdn: { cache: 'static' } });
+    render(
+      <ProjectAccessProvider cloudTargetId="target-1" project="P">
+        <LoadBalancerDomainsPanel resourceId="svc-1" disconnected={false} managedSpec={applied} appliedSpec={applied} />
+      </ProjectAccessProvider>,
+    );
+    await screen.findByTestId('load-balancer-address');
+
+    const trigger = screen.getByTestId('cdn-clear-button') as HTMLButtonElement;
+    await waitFor(() => expect(trigger.disabled).toBe(false));
+    fireEvent.click(trigger);
+
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Clear the cache' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByTestId('service-cdn-clear-partial').textContent).toBe(partialMessage);
+    expect(screen.queryByTestId('service-cdn-clear-success')).toBeNull();
   });
 
   test('shows the error sentence from the API when clearing the cache fails', async () => {

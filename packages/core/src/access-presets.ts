@@ -38,6 +38,21 @@ const adminRoles = [
   'roles/artifactregistry.admin',
   'roles/serviceusage.serviceUsageAdmin',
   'roles/iam.serviceAccountUser',
+  // What a change makes besides the resources above, as the signed-in account (infra/opentofu/serverless-core):
+  // each workload's own service account, the private network and its connection, schedules, topics,
+  // alerts, the private DNS zone of calls to Internal services, the load balancer of domains with its
+  // certificates and firewall rules, and the builds of GitHub deploys. Not the project's access policy
+  // (`RETIRED_PRESET_ROLES`): a database's bound workloads then need someone who may change it.
+  'roles/iam.serviceAccountAdmin',
+  'roles/compute.networkAdmin',
+  'roles/compute.loadBalancerAdmin',
+  'roles/compute.securityAdmin',
+  'roles/servicenetworking.networksAdmin',
+  'roles/dns.admin',
+  'roles/cloudscheduler.admin',
+  'roles/pubsub.admin',
+  'roles/monitoring.editor',
+  'roles/cloudbuild.builds.editor',
 ] as const;
 
 /**
@@ -63,7 +78,7 @@ export const ACCESS_PRESETS: Readonly<Record<AccessPresetId, AccessPreset>> = {
   admin: {
     id: 'admin',
     label: 'Admin',
-    description: 'Full control of services, jobs, databases, secrets, buckets and images.',
+    description: 'Full control of everything Soldeck manages: services, jobs, databases, secrets, buckets, topics, alerts, domains and images, with the networks and service accounts they need.',
     roles: adminRoles,
   },
 };
