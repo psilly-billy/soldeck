@@ -39,6 +39,10 @@ You can test a staged managed service revision before sending it live traffic:
 - Soldeck sends an identity token for its Google identity. That identity needs `run.routes.invoke` on the service, typically through Cloud Run Invoker (Owner includes it).
 - Internal ingress (private-only incoming traffic) also needs a network path that Cloud Run accepts. An IAM or network failure returns a denied or unavailable check ([Cloud Run service authentication](https://docs.cloud.google.com/run/docs/authenticating/service-to-service)).
 
+### Clearing the domain cache
+
+For a **Public** managed service with domain caching applied, **Clear the cache** (under **Settings → Domains on the load balancer**) calls Google's URL map cache invalidation directly as your Google account and asks Google to drop every cached copy for the service's domains (`compute.urlMaps.invalidateCache`). It changes no service settings and needs no change preview. Google allows only a few cache clears a minute per load balancer; wait a minute and try again if Google refuses.
+
 ### Recovering an interrupted deploy
 
 Deploying a Protected service from Git asks you to confirm the repository, branch, migration job and automatic deploy setting first. Manual Protected Git staging resolves the configured branch tip.

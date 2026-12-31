@@ -1,6 +1,6 @@
 // The OpenTofu variables of an environment, built from its planned resources.
 import {
-  alertThreshold, databasePort, databaseVersion, engineOfDatabaseVersion, iamServiceAccountUserName, storedSecretVariables,
+  alertThreshold, cdnVariable, databasePort, databaseVersion, engineOfDatabaseVersion, iamServiceAccountUserName, storedSecretVariables,
   type OpenTofuEnvironment, type PlannedResource, type ServiceFirewall,
 } from '@soldeck/core';
 import { keptEnvVariables } from './service-env';
@@ -168,6 +168,8 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
           ...(spec.domains?.length && spec.domainsOnly === true ? { domains_only: true } : {}),
           // Its Cloud Armor policy (firewall.tf). Left out when none, so a Service without one plans exactly as before.
           ...(spec.domains?.length && spec.firewall ? { firewall: firewallVariable(spec.firewall) } : {}),
+          // Caching on its domains (cdn.tf). Left out when off, so a Service without it plans exactly as before.
+          ...(spec.domains?.length && spec.cdn ? { cdn: cdnVariable(spec.cdn) } : {}),
         };
         break;
       case 'job':

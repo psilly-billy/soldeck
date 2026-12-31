@@ -7,6 +7,7 @@ import type { CloudSqlInstanceDeletion } from './database-deletion';
 import type { TopicSpec } from './topics';
 import type { AlertSpec } from './alerts';
 import { parseServiceFirewall, type ServiceFirewall } from './service-firewall';
+import { parseServiceCdn, type ServiceCdn } from './service-cdn';
 
 /**
  * Every kind Soldeck creates in an environment. Topics and alerts are not among the kinds discovery
@@ -153,6 +154,8 @@ export interface ServiceSpec {
    * balancer backend. Missing means none. Only with `domains`; kept like them by a save that leaves it out.
    */
   firewall?: ServiceFirewall;
+  /** Caching on the service's domains (service-cdn.ts). Missing means off. Only with `domains`, Public, and no `firewall`. */
+  cdn?: ServiceCdn;
   computeDriver: ComputeDriver;
 }
 
@@ -833,6 +836,7 @@ export function parseServiceSpec(input: unknown): ServiceSpec {
   const dnsZone = parseDnsZone((input as { dnsZone?: unknown }).dnsZone, domains);
   const domainsOnly = parseDomainsOnly((input as { domainsOnly?: unknown }).domainsOnly, domains, invokers, ownUrlEnv);
   const firewall = parseServiceFirewall((input as { firewall?: unknown }).firewall, domains);
+  const cdn = parseServiceCdn((input as { cdn?: unknown }).cdn, domains, { isPublic: allowUnauthenticated === true, hasFirewall: Boolean(firewall) });
   return {
     ...(externalDatabaseIds === undefined ? {} : { externalDatabaseIds }),
     ...(maxConcurrency === undefined ? {} : { maxConcurrency }),
@@ -854,6 +858,7 @@ export function parseServiceSpec(input: unknown): ServiceSpec {
     // Stored only when true, so specs stored before this field existed compare equal.
     ...(domainsOnly ? { domainsOnly: true } : {}),
     ...(firewall ? { firewall } : {}),
+    ...(cdn ? { cdn } : {}),
     computeDriver,
   };
 }

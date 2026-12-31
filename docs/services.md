@@ -23,6 +23,7 @@ A **managed service** is a Cloud Run service Soldeck created. An **external serv
 | Stage, promote or roll back a revision | [Deploy history, traffic and rollback](#deploy-history-traffic-and-rollback) |
 | Use my own domain | [Custom domains](#custom-domains) |
 | Allow or block traffic by address or country, or limit requests | [Firewall rules](#firewall-rules) |
+| Cache answers close to visitors on your domains | [Caching](#caching) |
 | Read logs and metrics | [Logs and metrics](#logs-and-metrics) |
 | Edit or delete the service | [Edit or delete a service](#edit-or-delete-a-service) |
 | Keep old images from piling up | [Image cleanup](#image-cleanup) |
@@ -77,7 +78,8 @@ You choose these when you create or edit a managed service. In the Deploy flow, 
 | **Who can reach it** | **Internal**, **Authenticated** or **Public** (below). | **Authenticated** |
 | **External databases** | Up to 16 synced external Cloud SQL databases in the project. | None |
 | **Services that may call it** | Up to 20 other services Soldeck created in the same environment. Works for Internal, Authenticated and Public services; not offered with **Only answer on these domains**. | None |
-| **Firewall rules** | Optional, for services with at least one domain. Up to 10 ordered rules (each allowing or blocking 1 to 10 IPv4/IPv6 addresses or ranges, or 1 to 5 countries), **Everything else** (**Allow** or **Block**), and an optional request limit (`10` to `10,000` requests a minute per address). Enforced by Google Cloud Armor. See [Firewall rules](#firewall-rules). | None |
+| **Firewall rules** | Optional, for services with at least one domain and no caching. Up to 10 ordered rules (each allowing or blocking 1 to 10 IPv4/IPv6 addresses or ranges, or 1 to 5 countries), **Everything else** (**Allow** or **Block**), and an optional request limit (`10` to `10,000` requests a minute per address). Enforced by Google Cloud Armor. See [Firewall rules](#firewall-rules). | None |
+| **Caching** | Optional, for **Public** services with at least one domain and no firewall rules. **Files, and what the service marks** (with **Keep copies for** from 1 minute to 24 hours, default 1 hour) or **Only what the service marks**. Served by Google Cloud CDN. See [Caching](#caching). | Off |
 | **Environment variables** | Up to 100 pairs. A name has letters, numbers and underscores and does not start with a number. `PORT` and names starting with `K_`, `CLOUD_RUN_`, `SOLDECK_` or `X_GOOGLE_` are reserved. A value is up to 32 KiB. All variables together are at most 512 KiB (a quote, backslash or line break counts as two bytes, another control character as six), so the request stays under the 1 MiB Soldeck takes. Keep a large value in a secret. | None |
 
 ### Access options (**Who can reach it**)
@@ -219,7 +221,31 @@ What visitors see and how it behaves:
 - **Limits.** Up to 10 rules per service, 10 addresses or ranges per address rule, 5 countries per country rule, and a request limit between `10` and `10,000` requests a minute. Available only for services Soldeck created with at least one domain (not Internal or adopted services; an AI agent cannot propose firewall rules).
 - **Permission and API.** Adding or changing firewall rules needs `compute.securityPolicies.create` (held by Owner, Editor and Compute Security Admin), and uses the Compute Engine API (`compute.googleapis.com`). Without that permission, the **Firewall rules** section is disabled and names the missing permission, except that existing firewall rules can still be removed.
 - **Cost.** Google charges for Standard Cloud Armor per security policy (about $5 a month), per rule (about $1 a month, including the default rule and, when **Everything else** is **Allow** with a request limit, the extra catch-all rule that applies the limit), and by use per million requests checked (about $0.75 per million), with no free allowance. Because each service with rules gets its own policy, each such service adds its own Cloud Armor charges on top of the load balancer. Soldeck includes the fixed policy and rule charges in the cost estimate.
-- **What is not offered.** Standard Cloud Armor only: no preset WAF (web application firewall) rule sets, no bot protection, no per-path rules, no preview mode, and no adaptive protection. Rules added or edited directly on the policy in the Google Cloud console are set back at Soldeck's next change, like any other outside change.
+- **What is not offered.** Standard Cloud Armor only: no preset WAF (web application firewall) rule sets, no bot protection, no per-path rules, no preview mode, and no adaptive protection. Rules added or edited directly on the policy in the Google Cloud console are set back at Soldeck's next change, like any other outside change. Firewall rules cannot be combined with [Caching](#caching) on the same service.
+
+### Caching
+
+A **Public** service Soldeck created with at least one domain on the environment's load balancer can turn on caching under **Edit configuration → Caching**. Google Cloud CDN (a content delivery network) keeps copies of answers close to visitors and serves them without asking your service.
+
+What each mode caches:
+
+- **Files, and what the service marks.** Google caches common static files (images, styles, scripts, fonts and video) automatically, along with anything else the service marks as cacheable. HTML pages are not cached unless the service marks them. When the service does not say how long to keep a cached file, Google uses **Keep copies for** (from 1 minute to 24 hours, `60` to `86,400` seconds; default 1 hour, and at most 24 hours even if the service asks for longer).
+- **Only what the service marks.** Nothing is cached unless the service sends a `Cache-Control` header that allows it. The service controls how long each copy is kept.
+
+How your service controls what is cached:
+
+- **Mark an answer cacheable** by sending a `Cache-Control` header such as `Cache-Control: public, max-age=3600` (where `max-age` is the lifetime in seconds, often called a TTL or time to live).
+- **Keep an answer out of the cache** by sending `Cache-Control: private` or `Cache-Control: no-store`.
+- **Never mark per-person answers cacheable.** Never send a public `Cache-Control` header on answers that differ per signed-in person (account pages, private API answers or responses tied to a session cookie): Google serves cached copies without asking the service, so one visitor's answer would be served to others.
+
+How it behaves and what limits apply:
+
+- **Domains and Public services only.** Only requests through your domains pass through the load balancer and can be cached; the `run.app` address is never cached. Caching is offered only on a **Public** service because Google answers cached copies to anyone who asks without checking sign-in, which would bypass sign-in on an **Authenticated** or **Internal** service. If you remove the last domain or switch away from **Public**, the form turns caching off automatically and tells you so before you save.
+- **Cannot be combined with firewall rules.** Caching and **Firewall rules** cannot both be turned on for the same service. Google checks Cloud Armor backend firewall rules only on cache misses, so cached copies would still reach visitors or countries blocked by your rules. Turn off one before turning on the other.
+- **Stale copies and clearing the cache.** Because Google serves cached copies without asking the service, a change to a cached file shows only after its copy runs out or you clear the cache. Once caching is applied, **Settings → Domains on the load balancer** shows a read-only **Caching** summary and a **Clear the cache** button. Confirming asks Google to drop (invalidate) every cached copy for the service's domains so the next visitors are served by the service again. Clearing the cache runs directly as an operation with no change preview; Google allows only a few cache clears a minute per load balancer.
+- **Permission.** Turning caching on or off changes the load balancer backend and uses the same permission as domains (`compute.globalForwardingRules.create`). **Clear the cache** needs `compute.urlMaps.invalidateCache` (held by Owner, Editor and Compute Load Balancer Admin); without it, the button is disabled and names the missing permission.
+- **Cost.** Google Cloud CDN has no fixed monthly charge. Google charges by use: about $0.08 per GB served from the cache (first 10 TB a month to North America or Europe), $0.01 per GB copied into the cache (within North America or Europe), and $0.0075 per 10,000 cache lookups.
+- **What is not offered.** No custom cache keys, no signed URLs, no caching per path, and no serving stale copies while the service is down. Available only for services Soldeck created (not adopted services; an AI agent cannot propose caching).
 
 ### Direct domain mapping
 

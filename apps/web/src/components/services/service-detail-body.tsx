@@ -7,6 +7,7 @@ import { OwnershipChangeSheet } from './ownership-change-sheet';
 import { ServiceGitDeployment } from './service-git-deployment';
 import { ServiceDomainsPanel } from './service-domains';
 import { LoadBalancerDomainsPanel } from './load-balancer-domains';
+import { cdnClearGate } from './cdn-model';
 import {
   DetailEmptyState, DetailErrorState, DetailLoadingState,
 } from '@/components/resource-detail/detail-states';
@@ -553,6 +554,7 @@ export function ServiceDetailBody({
           disconnected={disconnected}
           managedSpec={isAdopted ? null : managedSpec}
           appliedSpec={isAdopted ? null : appliedSpec}
+          clearCacheDeniedReason={cdnClearGate(gate)}
         />
       )}
 

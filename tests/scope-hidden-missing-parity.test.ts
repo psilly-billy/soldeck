@@ -454,6 +454,7 @@ const REACHABLE_NON_SUCCESS: Record<string, { answer: number; why: string }> = {
   'POST /api/cloud-targets/[id]/deletion/dismiss': { answer: 404, why: 'the visible project was never deleted, so it is not on the list of deleted projects to remove; the answer says it was not found' },
   'POST /api/cloud-targets/[id]/deletion/restore': { answer: 409, why: 'the visible project is not deleted, and the answer says there is nothing to restore' },
   'POST /api/cloud-targets/[id]/reconnect': { answer: 409, why: 'the visible project is connected already, and the answer says so' },
+  'POST /api/services/[origin]/[id]/cache-clear': { answer: 409, why: 'the seeded service has no caching on its domains, and the answer says there is nothing to clear' },
 };
 
 /**

@@ -36,6 +36,7 @@ import { scheduleTargetSummary } from '../../../../../packages/core/src/external
 import { topicPublishers, topicPullers, topicPushTargets } from '../../../../../packages/core/src/topics';
 import { alertSummary, alertsWatching, parseAlertSpec } from '../../../../../packages/core/src/alerts';
 import { firewallSummary, serviceFirewall } from '../../../../../packages/core/src/service-firewall';
+import { cdnSummary, serviceCdn } from '../../../../../packages/core/src/service-cdn';
 import type { ManagedResource } from '@soldeck/core';
 import { errorMessage, isOverrideCancelled } from '@/lib/api';
 import { BackupConfirmDialog, backupStoppedReason } from '@/components/databases/backup-confirm';
@@ -170,6 +171,8 @@ function summaryParts(
       : ingress === 'public' ? 'All ingress' : ingress === 'private' ? 'Internal ingress' : null);
     const firewall = resource.adopted ? null : serviceFirewall(spec);
     add('firewall', firewall && `Firewall: ${firewallSummary(firewall)}`);
+    const cdn = resource.adopted ? null : serviceCdn(spec);
+    add('cdn', cdn && `Caching: ${cdnSummary(cdn)}`);
   } else if (resource.kind === 'job') {
     const schedule = specText(spec.schedule);
     const timeZone = specText(spec.timeZone);

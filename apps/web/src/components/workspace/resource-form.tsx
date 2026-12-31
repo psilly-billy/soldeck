@@ -49,6 +49,8 @@ import { ExposureChoice } from '@/components/services/exposure-choice';
 import { ServiceDomainFields, domainsGate } from '@/components/services/service-domain-fields';
 import { FirewallRulesSection } from '@/components/services/firewall-rules-section';
 import { firewallGate, hasFirewallSettings, reconcileFirewallWithDomains } from '@/components/services/firewall-rules-model';
+import { CdnSection } from '@/components/services/cdn-section';
+import { firewallCdnRefusal, reconcileCdn, type CdnClearedReason } from '@/components/services/cdn-model';
 import {
   PUBLIC_ACCESS_STATEMENT, exposureFromSpec, publicExposureGate, turnsPublicOn,
 } from '@/components/services/service-exposure';
@@ -161,6 +163,7 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
   const [hadDomains] = useState(values.domains.trim() !== '');
   const [hadFirewall] = useState(() => hasFirewallSettings(values.firewall));
   const [firewallClearedNotice, setFirewallClearedNotice] = useState(false);
+  const [cdnClearedReason, setCdnClearedReason] = useState<CdnClearedReason | null>(null);
   const callers = new Map<string, WorkloadOption>();
   for (const item of managed) {
     if (item.resourceType === 'service' && !item.releasedAt && !item.adoption && item.name !== values.name) {
@@ -432,7 +435,19 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
                 <div className="sm:col-span-2">
                   <ExposureChoice
                     value={values.exposure}
-                    onChange={exposure => setValues(current => ({ ...current, exposure, publicConfirmed: false }))}
+                    onChange={exposure => {
+                      const nextHasDomains = exposure !== 'internal' && formDomains(values.domains).length > 0;
+                      const nextIsPublic = exposure === 'public';
+                      const { clearedReason } = reconcileCdn(values.cdn, { hasDomains: nextHasDomains, isPublic: nextIsPublic });
+                      if (clearedReason) setCdnClearedReason(clearedReason);
+                      else if (nextIsPublic && cdnClearedReason === 'not_public') setCdnClearedReason(null);
+                      setValues(current => ({
+                        ...current,
+                        exposure,
+                        publicConfirmed: false,
+                        cdn: reconcileCdn(current.cdn, { hasDomains: nextHasDomains, isPublic: nextIsPublic }).cdn,
+                      }));
+                    }}
                     disabled={submitting}
                     publicReason={initialExposure === 'public' ? null : publicExposureGate(gate)}
                     confirmPublic={values.publicConfirmed}
@@ -550,12 +565,16 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
                     const { cleared } = reconcileFirewallWithDomains(values.firewall, nextHasDomains);
                     if (cleared) setFirewallClearedNotice(true);
                     else if (nextHasDomains) setFirewallClearedNotice(false);
+                    const { clearedReason } = reconcileCdn(values.cdn, { hasDomains: nextHasDomains, isPublic: values.exposure === 'public' });
+                    if (clearedReason) setCdnClearedReason(clearedReason);
+                    else if (nextHasDomains && cdnClearedReason === 'no_domains') setCdnClearedReason(null);
                     setValues(current => ({
                       ...current,
                       domains: value,
-                      // Clearing the last domain unticks "Only answer on these domains" and clears firewall rules.
+                      // Clearing the last domain unticks "Only answer on these domains", clears firewall rules and turns caching off.
                       domainsOnly: nextHasDomains ? current.domainsOnly : false,
                       firewall: reconcileFirewallWithDomains(current.firewall, nextHasDomains).firewall,
+                      cdn: reconcileCdn(current.cdn, { hasDomains: nextHasDomains, isPublic: current.exposure === 'public' }).cdn,
                     }));
                   }}
                   onDomainsOnly={checked => set('domainsOnly', checked)}
@@ -569,10 +588,23 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
                   hadFirewall={hadFirewall}
                   clearedNotice={firewallClearedNotice}
                   deniedReason={firewallGate(gate)}
+                  cdnConflictReason={firewallCdnRefusal(values.cdn.enabled)}
                   disabled={submitting}
                   onChange={next => {
                     setFirewallClearedNotice(false);
                     set('firewall', next);
+                  }}
+                />
+                <CdnSection
+                  values={values.cdn}
+                  hasDomains={values.exposure !== 'internal' && formDomains(values.domains).length > 0}
+                  isPublic={values.exposure === 'public'}
+                  hasFirewall={values.exposure !== 'internal' && hasFirewallSettings(values.firewall)}
+                  clearedReason={cdnClearedReason}
+                  disabled={submitting}
+                  onChange={next => {
+                    setCdnClearedReason(null);
+                    set('cdn', next);
                   }}
                 />
               </>

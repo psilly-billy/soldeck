@@ -60,8 +60,8 @@ flowchart TD
 | Through OpenTofu (preview, then apply) | Straight to Google APIs |
 |---|---|
 | Creating, changing and removing managed resources: services, jobs and their schedules, databases, secrets (the container, not the value), buckets, topics and alerts | Reading: sync, the project map, your permissions, status, logs and metrics |
-| The service accounts (Google Cloud identities) for those workloads, the private network (and private DNS zone) a database or private service calls need, and the environment's HTTPS load balancer and Cloud Armor firewall policies for services with domains | Deployments: building from GitHub, creating new revisions (deployed versions of a service), and splitting traffic |
-| Tearing down an environment | Day-to-day actions such as backups, running a job, and rotating a secret value |
+| The service accounts (Google Cloud identities) for those workloads, the private network (and private DNS zone) a database or private service calls need, and the environment's HTTPS load balancer with optional Cloud Armor firewall policies or Cloud CDN caching for services with domains | Deployments: building from GitHub, creating new revisions (deployed versions of a service), and splitting traffic |
+| Tearing down an environment | Day-to-day actions such as backups, running a job, rotating a secret value, and clearing a service's domain cache |
 | Taking over an existing service (an import) | Creating, deleting and restoring a project; the records bucket; turning APIs on; the Access, APIs and billing pages; deleting external resources Soldeck did not create |
 
 - Deployments change a service outside OpenTofu. So that OpenTofu does not undo a deploy, the module ignores the image a service or job runs and a service's traffic split.
