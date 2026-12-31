@@ -34,6 +34,12 @@ import { serviceEnvFromRows, serviceEnvProblem } from './service-env-fields';
 import { DEFAULT_EXPOSURE, exposureFromSpec, exposureSpec, type ServiceExposure } from '@/components/services/service-exposure';
 import { specList, specNumber, specText } from './resource-list';
 import { secretVariablesForRequest } from '@/components/secrets/secret-variables-model';
+import {
+  buildFirewallSpec,
+  firewallFormProblem,
+  initialFirewallValues,
+  type FirewallFormValues,
+} from '@/components/services/firewall-rules-model';
 
 /* ------------------------------------------------------------------ */
 /* Form values                                                         */
@@ -135,6 +141,8 @@ export interface FormValues extends JobBucketValues {
   domainsOnly: boolean;
   /** Service only: the Cloud DNS zone the domains' records go in, or empty (`dnsZone`). */
   dnsZone: string;
+  /** Service only: Cloud Armor firewall rules on the service's domains (`firewall`). */
+  firewall: FirewallFormValues;
   /**
    * Service only: variables Soldeck sets to the service's own address (`ownUrlEnv`, set by a
    * Blueprint). Shown, never edited or sent: the server keeps them when a save leaves them out.
@@ -249,6 +257,7 @@ export function initialValues(resource?: WorkspaceResource, initialSpec?: Record
     domains: specList(spec.domains).join('\n'),
     domainsOnly: spec.domainsOnly === true,
     dnsZone: specText(spec.dnsZone) ?? '',
+    firewall: initialFirewallValues(spec),
     ownUrlEnv: serviceOwnUrlEnv(spec),
     cpuAlwaysAllocated: spec.cpuAlwaysAllocated === true,
     variables: spec.variables && typeof spec.variables === 'object' && !Array.isArray(spec.variables)
@@ -312,6 +321,8 @@ export function buildSpec(kind: ResourceKind, values: FormValues): Record<string
     case 'service': {
       // Always sent, so clearing the last domain takes the service off the load balancer. Internal allows none.
       const domains = values.exposure === 'internal' ? [] : formDomains(values.domains);
+      // Always sent explicitly (object or null): leaving firewall out keeps the stored one on the server.
+      const firewall = buildFirewallSpec(values.firewall, domains.length > 0);
       return {
         name, port: wholeNumber(values.port), cpuPreset, memoryPreset,
         ...(values.maxConcurrency !== '' ? { maxConcurrency: wholeNumber(values.maxConcurrency) } : {}),
@@ -330,6 +341,7 @@ export function buildSpec(kind: ResourceKind, values: FormValues): Record<string
         // Always sent with domains: true only when ticked and at least one domain is entered.
         domainsOnly: domains.length > 0 && values.domainsOnly,
         ...(domains.length && values.dnsZone.trim() ? { dnsZone: values.dnsZone.trim() } : {}),
+        firewall,
         // Sent when on, so saving the form keeps it (an n8n Blueprint's service needs it); off is the default.
         ...(values.cpuAlwaysAllocated ? { cpuAlwaysAllocated: true } : {}),
       };
@@ -495,6 +507,8 @@ export function validate(kind: ResourceKind, values: FormValues, databaseContext
       if (domains.length && values.dnsZone.trim() && !/^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(values.dnsZone.trim())) {
         return 'Enter the name of a Cloud DNS zone in this project: lowercase letters, numbers and hyphens, starting with a letter.';
       }
+      const fwProblem = firewallFormProblem(values.firewall, domains.length > 0);
+      if (fwProblem) return fwProblem;
     }
   }
   if (kind === 'service' || kind === 'job') {

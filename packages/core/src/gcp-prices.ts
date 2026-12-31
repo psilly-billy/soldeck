@@ -74,6 +74,15 @@ export const GLOBAL_PRICES = {
   /** Data the load balancer processes, in and out, per GiB (same pages, same date). */
   loadBalancerDataGib: 0.008,
   /**
+   * Cloud Armor Standard (pay as you go), per hour: one security policy, and one rule of a policy
+   * ($5 and $1 over 730 hours). The page lists no free allowance for Standard. Read 2026-12-31 from
+   * https://cloud.google.com/armor/pricing.
+   */
+  cloudArmorPolicyHour: 0.006849315,
+  cloudArmorRuleHour: 0.001369863,
+  /** Requests a global Cloud Armor policy checks, per million (same page, same date). */
+  cloudArmorMillionRequests: 0.75,
+  /**
    * Pub/Sub message delivery, per TiB, after the free allowance. A topic and its subscriptions have no
    * fixed charge. From https://cloud.google.com/pubsub/pricing.
    */

@@ -857,6 +857,7 @@ resource "google_compute_backend_service" "lb" {
   description           = local.ownership_description
   load_balancing_scheme = "EXTERNAL_MANAGED"
   protocol              = "HTTPS"
+  security_policy       = each.value.firewall == null ? null : google_compute_security_policy.firewall[each.key].self_link
 
   backend {
     group = google_compute_region_network_endpoint_group.lb[each.key].id

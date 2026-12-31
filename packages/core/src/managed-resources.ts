@@ -6,6 +6,7 @@ import type { ProtectionTier } from './applications';
 import type { CloudSqlInstanceDeletion } from './database-deletion';
 import type { TopicSpec } from './topics';
 import type { AlertSpec } from './alerts';
+import { parseServiceFirewall, type ServiceFirewall } from './service-firewall';
 
 /**
  * Every kind Soldeck creates in an environment. Topics and alerts are not among the kinds discovery
@@ -147,6 +148,11 @@ export interface ServiceSpec {
    * creates the records where the domain's DNS is hosted. Only valid with `domains`.
    */
   dnsZone?: string;
+  /**
+   * Firewall rules of the service's domains (service-firewall.ts): a Cloud Armor policy on its load
+   * balancer backend. Missing means none. Only with `domains`; kept like them by a save that leaves it out.
+   */
+  firewall?: ServiceFirewall;
   computeDriver: ComputeDriver;
 }
 
@@ -826,6 +832,7 @@ export function parseServiceSpec(input: unknown): ServiceSpec {
   const domains = parseLoadBalancerDomains((input as { domains?: unknown }).domains, ingress);
   const dnsZone = parseDnsZone((input as { dnsZone?: unknown }).dnsZone, domains);
   const domainsOnly = parseDomainsOnly((input as { domainsOnly?: unknown }).domainsOnly, domains, invokers, ownUrlEnv);
+  const firewall = parseServiceFirewall((input as { firewall?: unknown }).firewall, domains);
   return {
     ...(externalDatabaseIds === undefined ? {} : { externalDatabaseIds }),
     ...(maxConcurrency === undefined ? {} : { maxConcurrency }),
@@ -846,6 +853,7 @@ export function parseServiceSpec(input: unknown): ServiceSpec {
     ...(dnsZone ? { dnsZone } : {}),
     // Stored only when true, so specs stored before this field existed compare equal.
     ...(domainsOnly ? { domainsOnly: true } : {}),
+    ...(firewall ? { firewall } : {}),
     computeDriver,
   };
 }

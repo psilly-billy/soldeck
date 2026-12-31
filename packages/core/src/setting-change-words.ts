@@ -271,6 +271,10 @@ export const SETTING_WORDS = {
   uptimeRegions: { label: 'Checked from' },
   uptimeRequest: { label: 'How the check asks', valuesHidden: true },
   emailAddress: { label: 'Email address' },
+  // Firewall rules of a service's domains (infra/opentofu/serverless-core/firewall.tf), in the words of
+  // `firewallWords`, never cut short: two sets of rules that differ must never read the same.
+  firewallRules: { label: 'Firewall rules', format: value => typeof value === 'string' && value ? oneLine(value) : plainValue(value) },
+  firewallAttached: { label: 'Firewall rules attached', format: onOff },
 } satisfies Record<string, SettingWords>;
 
 export type SettingName = keyof typeof SETTING_WORDS;

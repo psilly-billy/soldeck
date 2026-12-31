@@ -6,6 +6,7 @@ import type { PlannedResource } from '../../../packages/core/src/managed-resourc
 import { TOPIC_PLAN_LABELS } from '../../../packages/core/src/topics';
 import { ALERT_PLAN_LABELS } from '../../../packages/core/src/alerts';
 import { PRIVATE_CALLS_PLAN_LABELS } from '../../../packages/core/src/private-service-calls';
+import { FIREWALL_PLAN_LABEL } from '../../../packages/core/src/service-firewall';
 import type { TofuPlanView } from '@soldeck/gcp/structural-apply-recovery';
 
 export const resourceLabels = new Map([
@@ -21,6 +22,7 @@ export const resourceLabels = new Map([
   ['google_service_networking_connection', 'Private service connection'],
   ['google_compute_region_network_endpoint_group', 'Load balancer endpoint for Service'],
   ['google_compute_backend_service', 'Load balancer backend for Service'],
+  ['google_compute_security_policy', FIREWALL_PLAN_LABEL],
   ['google_compute_managed_ssl_certificate', 'HTTPS certificate for domain'],
   ['google_compute_url_map', 'Load balancer routing'],
   ['google_compute_target_https_proxy', 'Load balancer HTTPS proxy'],
@@ -88,6 +90,13 @@ const ALERT_DISPLAY_NAME: Record<string, RegExp> = {
 };
 
 /**
+ * A service's firewall policy is named by a hash: the module writes the service's name at the end of
+ * its description (infra/opentofu/serverless-core/firewall.tf), keyed by the service's id like the
+ * service itself.
+ */
+const FIREWALL_DESCRIPTION = /, service=([a-z][a-z0-9-]*)$/;
+
+/**
  * Resource id to name: the resources of this plan first, then any others given (the last applied
  * ones, so a resource being deleted is still named), then the name OpenTofu has for a resource
  * that neither list holds (a Bucket being deleted, for example).
@@ -101,6 +110,12 @@ export function planNameMap(resources: readonly PlannedResource[], view?: TofuPl
     const index = (change as { index?: unknown }).index;
     if (typeof index !== 'string' || names.has(index)) continue;
     const values = change.change.before ?? change.change.after;
+    if (change.type === 'google_compute_security_policy') {
+      const description = values?.description;
+      const serviceName = typeof description === 'string' ? FIREWALL_DESCRIPTION.exec(description)?.[1] : undefined;
+      if (serviceName) names.set(index, serviceName);
+      continue;
+    }
     const alertPattern = ALERT_DISPLAY_NAME[change.type];
     if (alertPattern) {
       const displayName = values?.display_name;

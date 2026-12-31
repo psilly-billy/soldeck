@@ -20,6 +20,8 @@ import type { CoveredPaths } from './service-env';
 import { planNameMap, planResourceLabel, planResourceName } from './plan-names';
 import { grewByItself, plainSettingFor } from './plan-setting-changes';
 import { oneLine, settingValue } from '../../../packages/core/src/setting-change-words';
+import { firewallFromPolicyRules, firewallWords, serviceFirewall } from '../../../packages/core/src/service-firewall';
+import type { PlannedResource } from '../../../packages/core/src/managed-resources';
 
 type Value = unknown;
 type Segment = string | number;
@@ -78,6 +80,8 @@ const OUTPUT_ONLY: Record<string, string[]> = {
   google_monitoring_alert_policy: ['name', 'creation_record', 'conditions.name'],
   google_monitoring_uptime_check_config: ['name', 'uptime_check_id'],
   google_monitoring_notification_channel: ['name', 'verification_status'],
+  // What Google changes on every edit of a firewall policy.
+  google_compute_security_policy: ['fingerprint', 'label_fingerprint'],
 };
 
 /** A policy's `conditions` are its settings, not Cloud Run's output-only conditions of the same name. */
@@ -275,6 +279,17 @@ const SETTINGS: Record<string, Record<string, Setting>> = {
   google_dns_record_set: {
     rrdatas: { label: 'the record\'s addresses', plural: true },
     ttl: { label: 'the time to live' },
+  },
+  // Firewall rules of a service's domains (firewall.tf): rules edited or a policy detached in the Cloud Console are set back.
+  google_compute_security_policy: {
+    rule: { label: 'the firewall rules', plural: true },
+    description: { label: 'the description' },
+    labels: { label: 'label', map: true },
+    adaptive_protection_config: { label: 'the adaptive protection settings', plural: true },
+    advanced_options_config: { label: 'the advanced firewall options', plural: true },
+  },
+  google_compute_backend_service: {
+    security_policy: { label: 'the firewall rules it uses', plural: true },
   },
   // Alerts (monitoring.tf): a policy turned off or edited in the Cloud Console is set back.
   google_monitoring_alert_policy: {
@@ -581,6 +596,32 @@ export function describeOutsideChanges(
     }
   }
   return sentences;
+}
+
+/**
+ * The plan with the firewall rules Soldeck itself wrote taken out of `resource_drift`. When an apply
+ * that changed a firewall policy fails, OpenTofu's records keep the rules that apply tried while
+ * Google still has the ones before it; the refresh then reads that difference as drift. Rules in
+ * Google that are the firewall of the service's last applied spec, or of an apply that did not finish
+ * (`owned`), were set by Soldeck, not outside it: they are neither named as an outside change nor left
+ * out of the preview's own "Firewall rules: A → B" line. Every other attribute of the policy is
+ * compared as before.
+ */
+export function withoutOwnFirewallDrift<T extends TofuPlanView>(view: T, owned: readonly PlannedResource[]): T {
+  const drift = (view as PlanViewWithDrift).resource_drift;
+  if (!drift?.length) return view;
+  let changed = false;
+  const next = drift.map(change => {
+    const { before, after } = change.change;
+    if (change.type !== 'google_compute_security_policy' || !isObject(before) || !isObject(after)) return change;
+    const live = firewallFromPolicyRules(after.rule);
+    const own = owned.some(resource => resource.id === change.index && resource.resourceType === 'service'
+      && live !== null && serviceFirewall(resource.spec) !== null && firewallWords(serviceFirewall(resource.spec)!) === firewallWords(live));
+    if (!own) return change;
+    changed = true;
+    return { ...change, change: { ...change.change, after: { ...after, rule: before.rule } } };
+  });
+  return changed ? { ...view, resource_drift: next } : view;
 }
 
 /**

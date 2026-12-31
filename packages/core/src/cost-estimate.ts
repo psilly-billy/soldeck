@@ -11,6 +11,7 @@ import {
 import type { databaseTiers } from './managed-extras';
 import { PRIVATE_DNS_ZONE_MONTHLY_USD, serviceCallsArePrivate } from './private-service-calls';
 import { ALERT_COST_NOTE } from './alerts';
+import { firewallPolicyRuleCount, serviceFirewall } from './service-firewall';
 
 export { GCP_PRICES_AS_OF, POINT_IN_TIME_RECOVERY_COST } from './gcp-prices';
 
@@ -187,12 +188,32 @@ function estimateService(spec: Record<string, unknown>, region: string): Resourc
   const domains = Array.isArray(spec.domains) ? spec.domains.length : 0;
   if (!domains || isUnpriced(cost)) return cost;
   const monthlyUsd = round2(GLOBAL_PRICES.loadBalancerFirstRulesHour * HOURS_PER_MONTH);
-  return {
+  return withFirewall(spec, {
     ...cost, monthlyUsd: round2(cost.monthlyUsd + monthlyUsd),
     lines: [...cost.lines, {
       label: 'HTTPS load balancer for domains (one charge for the project, shared by all its domains)', monthlyUsd, shared: 'load_balancer',
     }],
     byUse: `${cost.byUse} ${LOAD_BALANCER_BY_USE}`,
+  });
+}
+
+/** What a firewall adds by use: Cloud Armor also charges the requests its rules check. */
+export const FIREWALL_BY_USE = 'Requests the firewall rules check are charged by use '
+  + `(about $${GLOBAL_PRICES.cloudArmorMillionRequests.toFixed(2)} per million).`;
+
+/**
+ * A service with firewall rules adds its Cloud Armor policy and every rule of it, counted as the
+ * module makes them (`firewallPolicyRuleCount`: the default rule and a rate limit's catch-all included).
+ */
+function withFirewall(spec: Record<string, unknown>, cost: ResourceCost): ResourceCost {
+  const firewall = serviceFirewall(spec);
+  if (!firewall) return cost;
+  const rules = firewallPolicyRuleCount(firewall);
+  const monthlyUsd = round2((GLOBAL_PRICES.cloudArmorPolicyHour + rules * GLOBAL_PRICES.cloudArmorRuleHour) * HOURS_PER_MONTH);
+  return {
+    ...cost, monthlyUsd: round2(cost.monthlyUsd + monthlyUsd),
+    lines: [...cost.lines, { label: `Firewall rules (a Cloud Armor policy with ${rules} rules, the default rule included)`, monthlyUsd }],
+    byUse: `${cost.byUse} ${FIREWALL_BY_USE}`,
   };
 }
 

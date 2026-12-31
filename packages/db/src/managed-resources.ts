@@ -47,6 +47,7 @@ import {
   type ServiceExposure, type ManagedResource, type ManagedResourceType, type StructuralChange,
   type StructuralRecoveryAccepted,
 } from '../../core/src/managed-resources';
+import { withKeptFirewall } from '../../core/src/service-firewall';
 import {
   assertUnlocked, parseRecoveryRequest, notWaiting, lockWaitingChange, assertNoBoundSecretEnvClash,
   assertDomainsAreFree, assertInvokersAreServices, assertNoSecretCleanup,
@@ -617,7 +618,8 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
       return upsertResource(environmentId, 'service', parsed.name, parsed.computeDriver, async (environment, existing, confirm, client) => {
         // The service form never sends the variables that get the service's own address: they are kept.
         // Nor does a save that is not the service form send the domains: they are kept too.
-        const spec = withKeptDomains(withKeptOwnUrlEnv(parsed, input, existing?.spec), input, existing?.spec);
+        // Nor its firewall rules, which go with the domains.
+        const spec = withKeptFirewall(withKeptDomains(withKeptOwnUrlEnv(parsed, input, existing?.spec), input, existing?.spec), input, existing?.spec);
         // Keeping an already-Public service Public (any later edit) needs no new confirmation.
         authorizePublicAccess({ wasPublic: serviceExposure(existing?.spec) === 'public', isPublic, confirmPublicAccess });
         if (firstImage) {
