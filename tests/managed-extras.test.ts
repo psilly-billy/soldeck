@@ -285,6 +285,62 @@ describe('Managed Database, Secret, Bucket and Job provisioning', () => {
     expect(await changes()).toBe(before + 1);
   });
 
+  it('refuses a new bucket whose name a bucket outside the project holds, and lets a stuck record of one go', async () => {
+    const env = await environment('name-taken');
+    const route = managedExtrasRoute('bucket', get);
+    const changes = async () => (await (await structural()).listChangesForEnvironment(env.id)).length;
+    // Google will not show a bucket of another project: the read is refused, as for one of this project the account may not read.
+    const denied = () => new BucketError('provider_permission_denied', "Your Google account doesn't have storage.buckets.get on the bucket.", 403);
+
+    // The project's own list has no such bucket, so the name is someone else's: refused before anything is saved.
+    bucketsPort.failures.set('readBucket', [denied()]);
+    const taken = await route.POST(json({ name: 'taken-name', storageClass: 'STANDARD' }), context(env.id));
+    expect(taken.status).toBe(400);
+    expect(await taken.json()).toMatchObject({ error: expect.stringContaining('taken-name is already used by a bucket in another Google Cloud project') });
+    expect(await changes()).toBe(0);
+
+    // A project list that cannot be read proves nothing: the save goes on and the apply answers.
+    bucketsPort.failures.set('readBucket', [denied()]);
+    bucketsPort.failures.set('projectHasBucket', [new BucketError('provider_unavailable', 'Cloud Storage could not be reached.', 503)]);
+    const { resource, change } = await submit(env.id, 'bucket', { name: 'taken-name', storageClass: 'STANDARD' });
+    await waitForChange(change.id, 'succeeded');
+
+    // The record a refused create leaves behind: never made by Soldeck, and Google will not show the bucket.
+    await harness.pool.query(`UPDATE managed_resources SET applied_spec = NULL, status = 'failed' WHERE id = $1`, [resource.id]);
+    const before = await changes();
+
+    // Saving it again (Edit and try again) is refused like a new one: Soldeck has not made it yet.
+    bucketsPort.failures.set('readBucket', [denied()]);
+    const again = await route.POST(json({ name: 'taken-name', storageClass: 'STANDARD' }), context(env.id));
+    expect(again.status).toBe(400);
+    expect(await changes()).toBe(before);
+
+    // While the project's own list does have a bucket of that name, it may be this project's: still refused.
+    bucketsPort.seedBucket({ ...bucketMetadata('taken-name'), identity: { ...bucketMetadata('taken-name').identity, projectId: 'soldeck-extras' } });
+    bucketsPort.failures.set('readBucket', [denied()]);
+    const kept = await route.DELETE(removeRequest(resource.id, resource.name), context(env.id));
+    expect(kept.status).toBe(403);
+    expect(await kept.json()).toMatchObject({ code: 'provider_permission_denied', error: expect.stringContaining('nothing was deleted') });
+    expect(await changes()).toBe(before);
+
+    // The project has no bucket of that name: nothing of this project to protect, so the record may go.
+    bucketsPort.seedBucket({ ...bucketMetadata('taken-name'), identity: { ...bucketMetadata('taken-name').identity, projectId: 'someone-else' } });
+    bucketsPort.failures.set('readBucket', [denied()]);
+    const removed = await route.DELETE(removeRequest(resource.id, resource.name), context(env.id));
+    expect(removed.status).toBe(202);
+    expect(await changes()).toBe(before + 1);
+    await waitForChange((await removed.json() as { change: StructuralChange }).change.id, 'succeeded');
+    expect((await (await structural()).listForEnvironment(env.id)).map(item => item.name)).not.toContain('taken-name');
+
+    // A bucket Soldeck did make is never let go this way, whatever the list says.
+    const own = await submit(env.id, 'bucket', { name: 'own-bucket', storageClass: 'STANDARD' });
+    await waitForChange(own.change.id, 'succeeded');
+    const lists = bucketsPort.calls.filter(call => call.method === 'projectHasBucket').length;
+    bucketsPort.failures.set('readBucket', [denied()]);
+    expect((await route.DELETE(removeRequest(own.resource.id, own.resource.name), context(env.id))).status).toBe(403);
+    expect(bucketsPort.calls.filter(call => call.method === 'projectHasBucket')).toHaveLength(lists);
+  });
+
   it('redacts adapter errors and rolls back the failed Secret request', async () => {
     const env = await environment('secret-error');
     const route = managedExtrasRoute('secret', async () => managedExtras(harness.pool, harness.boss, organizationId, {

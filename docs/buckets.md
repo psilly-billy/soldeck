@@ -112,7 +112,8 @@ Another bucket that holds `soldeck/` or `soldeck-artifacts/` files is badged **H
 
 | Symptom | Fix |
 |---|---|
-| The name is refused | It is taken somewhere in Google Cloud, or contains `google` or starts with `goog`. Choose another. |
+| The name is refused | It is taken somewhere in Google Cloud, or contains `google` or starts with `goog`. Choose another. When you save a new bucket, Soldeck asks Google about the name: one that a bucket in another project already uses is refused there, before any change is made. |
+| A bucket shows **Failed** because its name was taken, and it was never created | Delete it on its **Settings** tab and create a bucket with another name. Soldeck removes its own record: the project has no bucket of that name, so nothing is deleted in Google Cloud. |
 | Deleting is refused because of a **locked retention policy** | Google does not delete files still under retention, so the deletion would stop half way. Soldeck checks when you ask and again before deleting. Delete the bucket in the console once every file is past its retention time. |
 | A change says it removes a lifecycle rule | A rule whose only condition is zero could not be kept safely. See below. |
 | The preview stops while keeping a lifecycle rule | Soldeck could not read the bucket's rules, or they changed meanwhile. Preview the change again. |

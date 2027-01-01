@@ -75,3 +75,25 @@ test("passes Google's reason through when Cloud Storage refuses the signed-in ac
     code: 'provider_permission_denied', status: 403, message: expect.stringContaining('storage.buckets.delete'),
   });
 });
+
+test("asks the project's own list whether it holds a bucket name, and matches the exact name only", async () => {
+  const name = metadata.identity.bucketName;
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ items: [{ name }] }))
+    // A longer name with the same start is another bucket.
+    .mockResolvedValueOnce(Response.json({ items: [{ name: name + '-backup' }] }))
+    .mockResolvedValueOnce(Response.json({}));
+  const port = new GcpBucketsAdapter(tokens, fetcher);
+  await expect(port.projectHasBucket({ projectId, bucketName: name })).resolves.toBe(true);
+  await expect(port.projectHasBucket({ projectId, bucketName: name })).resolves.toBe(false);
+  await expect(port.projectHasBucket({ projectId, bucketName: name })).resolves.toBe(false);
+  const url = new URL(String(fetcher.mock.calls[0]![0]));
+  expect(url.origin + url.pathname).toBe('https://storage.googleapis.com/storage/v1/b');
+  expect(Object.fromEntries(url.searchParams)).toEqual({ project: projectId, prefix: name, maxResults: '1', fields: 'items(name)' });
+
+  const fake = new FakeBucketsAdapter();
+  fake.seedBucket(metadata);
+  await expect(fake.projectHasBucket({ projectId, bucketName: name })).resolves.toBe(true);
+  await expect(fake.projectHasBucket({ projectId: 'another-project', bucketName: name })).resolves.toBe(false);
+  await expect(fake.projectHasBucket({ projectId, bucketName: 'missing' })).resolves.toBe(false);
+});

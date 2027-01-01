@@ -370,7 +370,9 @@ function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose
   }
 
   const nameHint = editing
-    ? 'The name cannot be changed after creation.'
+    ? resource.provisioned
+      ? 'The name cannot be changed after creation.'
+      : `The name cannot be changed. To use another name, delete this ${label} and create a new one.`
     : managedTwin
       ? <span className="text-destructive">A {label} named {name} already exists in this Environment. Edit it instead.</span>
       : externalTwin

@@ -72,6 +72,19 @@ describe('recovery panel model', () => {
     expect(summary.headline).not.toMatch(ENGINE_WORDS);
   });
 
+  it('says a bucket name is taken, not that Google Cloud is busy, though both are answered 409', () => {
+    const taken = recoverySummary({
+      errorMessage: 'OpenTofu apply failed: Error: googleapi: Error 409: The requested bucket name is not available. The bucket namespace is shared by all users of the system. Please select a different name and try again., conflict',
+      subject: 'the Bucket media', verbing: 'creating', lookup: () => undefined,
+    });
+    expect(taken.headline).toBe('Google Cloud refused to change the Bucket media because that name is already used by a bucket somewhere else in Google Cloud, where bucket names are shared by everyone.');
+    const exists = recoverySummary({
+      errorMessage: 'OpenTofu apply failed: Error: googleapi: Error 409: Resource already exists, alreadyExists',
+      subject: 'the Secret token', verbing: 'creating', lookup: () => undefined,
+    });
+    expect(exists.headline).toBe('Google Cloud refused to change the Secret token because something with that name already exists.');
+  });
+
   it('blames the signed-in Google account for a missing permission, never Soldeck', () => {
     const summary = recoverySummary({
       errorMessage: "googleapi: Error 403: Permission 'run.services.update' denied on resource 'projects/p/locations/r/services/web', forbidden",
