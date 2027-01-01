@@ -84,6 +84,42 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
   }
 
   /**
+   * Whether a bucket name Google would not let this account read belongs to a bucket outside the
+   * project. `identity_changed` says so outright (the bucket was read and is another project's);
+   * a refused read is settled by the project's own list of buckets. A list that cannot be read
+   * proves nothing, so the answer is then no.
+   */
+  async function nameTakenElsewhere(projectId: string, bucketName: string, error: BucketError): Promise<boolean> {
+    if (error.code !== 'identity_changed' && error.code !== 'provider_permission_denied') return false;
+    if (!bucketsPort) return false;
+    return bucketsPort.projectHasBucket({ projectId, bucketName }).then(has => !has, () => false);
+  }
+
+  /**
+   * A new bucket is refused when its name is already held by a bucket outside the project: Google
+   * would refuse the create, and only after the change was approved. Asked for every bucket Soldeck
+   * has not made yet, so also for one whose create failed and is saved again; an edit of a bucket
+   * it made is not asked. A name that is free, a bucket of the project itself, and a Google that
+   * could not be asked all go on as before: the apply answers those.
+   */
+  async function assertBucketNameFree(environmentId: string, name: string) {
+    if (!bucketsPort) return;
+    const { rows: [target] } = await pool.query<{ projectId: string; made: boolean }>(
+      `SELECT ct.project_id AS "projectId", EXISTS (SELECT 1 FROM managed_resources mr
+          WHERE mr.organization_id = e.organization_id AND mr.environment_id = e.id AND mr.resource_type = 'bucket'
+            AND mr.name = $3 AND mr.released_at IS NULL AND mr.applied_spec IS NOT NULL) AS made
+       FROM environments e JOIN cloud_targets ct ON (ct.organization_id, ct.id) = (e.organization_id, e.cloud_target_id)
+       WHERE e.organization_id = $1 AND e.id = $2`,
+      [organizationId, environmentId, name]);
+    if (!target || target.made) return;
+    const failure = await bucketsPort.readBucket({ projectId: target.projectId, bucketName: name }).then(() => null, (error: unknown) => error);
+    if (failure instanceof BucketError && await nameTakenElsewhere(target.projectId, name, failure)) {
+      throw new InvalidManagedResource(`The name ${name} is already used by a bucket in another Google Cloud project. `
+        + 'Bucket names are shared by everyone who uses Google Cloud. Choose another name.');
+    }
+  }
+
+  /**
    * A bucket with a locked retention policy is never removed: OpenTofu would delete the files past
    * their retention time and then fail on the rest. Asked here, on the server, so every way into
    * the removal (page menu, Resources row menu, Settings tab) meets it; the worker asks again when
@@ -115,6 +151,10 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
       metadata = await bucketsPort.readBucket({ projectId: bucket.projectId, bucketName: bucket.bucketName });
     } catch (error) {
       if (error instanceof BucketError && error.code === 'bucket_missing') return null;
+      // Never made by Soldeck, and the project has no bucket of this name: the name is held by a
+      // bucket somewhere else in Google Cloud, which is why the create was refused. Nothing of this
+      // project is there to protect or to count, so the record may go.
+      if (error instanceof BucketError && !bucket.provisioned && await nameTakenElsewhere(bucket.projectId, bucket.bucketName, error)) return null;
       if (error instanceof BucketError) {
         throw new BucketError(error.code, `Soldeck could not check the bucket's retention policy in Google Cloud, so nothing was deleted. ${error.message} Try again.`,
           error.status);
@@ -289,6 +329,7 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
       const { name } = parseBucketSpec(input);
       const unchanged = await unchangedEdit(environmentId, 'bucket', name, previous => parseBucketSpec(input, previous));
       if (unchanged) return unchanged;
+      await assertBucketNameFree(environmentId, name);
       return resources.upsertResource(environmentId, 'bucket', name, null, (_environment, existing) => {
         const spec = parseBucketSpec(input, (existing?.spec ?? existing?.appliedSpec) as Partial<BucketSpec> | undefined);
         assertEditRisksConfirmed(bucketEditRisks(spec, existing

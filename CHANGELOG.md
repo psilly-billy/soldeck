@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A new bucket whose name is already used by a bucket in another Google Cloud project is now refused when you save it, and the message says to choose another name. Before, the change was approved, failed in Google Cloud and left a bucket that Soldeck could neither create nor delete.
+- A bucket left behind by such a failed create can now be deleted. When Soldeck never created the bucket and the project has no bucket of that name, deleting it removes Soldeck's record and changes nothing in Google Cloud. Before, it stopped with "Soldeck could not check the bucket's retention policy".
+- A change that Google Cloud refused because a name is taken now says so ("that name is already used by a bucket somewhere else in Google Cloud" or "something with that name already exists"). Before, it said Google Cloud was still busy with another change.
+- The form that **Edit and try again** opens for a resource that was never created now says how to use another name: delete it and create a new one.
+
 ## 0.1.0-alpha.8 — 2026-12-31
 
 Coming from `0.1.0-alpha.7`, Soldeck backs up its database automatically before applying four database migrations (schema version 65 to 69: `066-agent-proposal-kinds`, `067-managed-topics`, `068-billing-budget-access` and `069-managed-alerts`). The records copy in each project moves from format 3 to format 11 (an older Soldeck refuses to rebuild from a newer format and asks you to update).

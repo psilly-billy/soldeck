@@ -100,7 +100,7 @@ export interface UpsertResourceOptions {
  * (`confirmChange`): a bucket that holds more files than when its deletion was asked asks again.
  */
 export interface ManagedResourcesOptions {
-  bucketsPort?: Pick<BucketsPort, 'listObjectVersions'>;
+  bucketsPort?: Pick<BucketsPort, 'listObjectVersions' | 'projectHasBucket'>;
   /** Resolves the first image of a new service given by tag (`upsertService`); see `DeploymentsOptions`. */
   imageResolver?: ImageResolverPort;
   /**
@@ -218,6 +218,10 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
       FROM audit_log WHERE organization_id = $1 AND action = 'structural_plan_requested' AND details->>'changeId' = $2
       ORDER BY id DESC LIMIT 1`, [organizationId, change.id]);
     const [counted] = await countBuckets(options.bucketsPort, bucket.projectId, [bucket.bucketName]);
+    // Files that cannot be listed, in a bucket Soldeck never made and the project does not hold: the
+    // name is another project's bucket, and this deletion only removes Soldeck's record of it.
+    if (counted!.objects.status === 'unavailable' && !bucket.provisioned
+      && await options.bucketsPort.projectHasBucket({ projectId: bucket.projectId, bucketName: bucket.bucketName }).then(has => !has, () => false)) return null;
     const warning = bucketDeleteWarning(counted!);
     if (!warning || !moreFilesThanAsked(asked?.bucketFiles ?? null, counted!)) return null;
     return {

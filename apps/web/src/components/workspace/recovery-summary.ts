@@ -109,6 +109,11 @@ function refusedResource(message: string, lookup: RecoveryNameLookup): string | 
 /** Why Google Cloud refused, as a short clause, when the error says so clearly. */
 function refusalReason(message: string): string | null {
   if (/when the instance is stopped|instance is not running/i.test(message)) return 'because it is stopped';
+  // Both are answered 409 too, so they are read before the busy answer below.
+  if (/bucket name is not available|bucket namespace is shared/i.test(message)) {
+    return 'because that name is already used by a bucket somewhere else in Google Cloud, where bucket names are shared by everyone';
+  }
+  if (/already exists|alreadyExists/i.test(message)) return 'because something with that name already exists';
   if (/Error 409|cannot be queued|operation (?:is )?(?:already )?in progress|another operation/i.test(message)) {
     return 'because Google Cloud was still busy with another change to it';
   }
@@ -118,7 +123,6 @@ function refusalReason(message: string): string | null {
   if (/Error 403|permission|PERMISSION_DENIED/i.test(message)) return 'because your Google account does not have permission';
   if (/Error 429|quota|rate limit|RESOURCE_EXHAUSTED/i.test(message)) return 'because a Google Cloud quota or limit was reached';
   if (/Error 404|notFound|was not found/i.test(message)) return 'because Google Cloud could not find it';
-  if (/already exists|alreadyExists/i.test(message)) return 'because something with that name already exists';
   return null;
 }
 
