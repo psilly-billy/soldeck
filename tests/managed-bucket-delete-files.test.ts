@@ -152,6 +152,25 @@ describe('deleting a managed bucket asks how many files go with it', () => {
       bucketFiles: { bucketName: 'growing-bucket', objectCount: 3, moreObjects: false } });
   });
 
+  it('asks nothing about files for a bucket Soldeck never made whose name another project holds', async () => {
+    const { environmentId, resourceId } = await appliedBucket('taken-elsewhere');
+    // What a create refused for a taken name leaves: a failed record that was never applied.
+    await harness.pool.query(`UPDATE managed_resources SET applied_spec = NULL, status = 'failed' WHERE id = $1`, [resourceId]);
+    // Google shows this account nothing of a bucket in another project, and the project's own list does not have it.
+    const denied = () => new BucketError('provider_permission_denied', "Your Google account doesn't have access to the bucket.", 403);
+    bucketsPort.failures.set('readBucket', [denied()]);
+    expect((await route().DELETE(removeRequest(resourceId, { bucketNameConfirmation: 'taken-elsewhere' }), context(environmentId))).status).toBe(202);
+    const { rows: [{ id: changeId }] } = await harness.pool.query<{ id: string }>(
+      'SELECT id FROM structural_changes WHERE environment_id = $1', [environmentId]);
+    await harness.pool.query(`UPDATE structural_changes SET status = 'awaiting_confirmation', confirmation_token = gen_random_uuid(),
+      plan_ref = gen_random_uuid() WHERE id = $1`, [changeId]);
+    const store = managedResources(harness.pool, harness.boss, ORG, { bucketsPort });
+
+    // The approval cannot list the files either. It removes Soldeck's record only, so it is not asked about them.
+    bucketsPort.failures.set('listObjectVersions', [denied()]);
+    expect((await store.confirmChange(changeId, await approvalOf(store, changeId))).status).toBe('applying');
+  });
+
   it('approves a bucket deletion without asking again when it holds no more files than when it was asked', async () => {
     const { environmentId, resourceId } = await appliedBucket('steady-bucket');
     seed('steady-bucket', [objectVersion('one.csv', '1700000000000021'), objectVersion('two.csv', '1700000000000022')]);

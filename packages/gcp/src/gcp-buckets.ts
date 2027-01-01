@@ -146,6 +146,17 @@ export class GcpBucketsAdapter implements BucketsPort {
     };
   }
 
+  /** Names that start with `bucketName` come back in order, so the exact name, when the project has it, is the first. */
+  async projectHasBucket({ projectId, bucketName }: BucketTarget, signal?: AbortSignal): Promise<boolean> {
+    const query = new URLSearchParams({ project: projectId, prefix: bucketName, maxResults: '1', fields: 'items(name)' });
+    const response = await this.request(projectId, `${STORAGE_API}?${query}`, 'GET', signal);
+    const body = await this.json<{ items?: Array<{ name?: unknown }> } | null>(response);
+    if (!body || typeof body !== 'object' || Array.isArray(body) || (body.items !== undefined && !Array.isArray(body.items))) {
+      throw new BucketError('provider_error', 'Cloud Storage returned an invalid bucket listing.', 502);
+    }
+    return (body.items ?? []).some(item => item?.name === bucketName);
+  }
+
   async listObjectVersions({ projectId, bucketName }: BucketTarget, options: ListOptions): Promise<Page> {
     const query = new URLSearchParams({
       versions: 'true', maxResults: String(options.maxResults),

@@ -306,4 +306,18 @@ describe('Resource form savePermissions gates', () => {
     renderForm({ kind: 'service' });
     await waitFor(() => expect(submitGateReason()).toBeNull());
   });
+
+  test('tells how to get another name for a resource that was never created', async () => {
+    stubAccess({ granted: allBut() });
+    const failed = makeManaged('svc-1', 'service', 'api', serviceSpec('api'), null);
+    renderForm({ kind: 'service', resource: toWorkspaceResource(failed), managed: [failed] });
+    await waitFor(() => expect(document.body.textContent).toContain('To use another name, delete this Service and create a new one.'));
+
+    cleanup();
+    resetProjectAccessCache();
+    stubAccess({ granted: allBut() });
+    const made = makeManaged('svc-1', 'service', 'api', serviceSpec('api'));
+    renderForm({ kind: 'service', resource: toWorkspaceResource(made), managed: [made] });
+    await waitFor(() => expect(document.body.textContent).toContain('The name cannot be changed after creation.'));
+  });
 });

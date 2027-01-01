@@ -121,6 +121,12 @@ export interface BucketObjectVersion {
 
 export interface BucketsPort {
   readBucket(target: BucketTarget, signal?: AbortSignal): Promise<Omit<BucketObservation, 'observedAt' | 'objects'>>;
+  /**
+   * Whether the project itself holds a bucket of this name, asked as a list of the project's own
+   * buckets. Bucket names are shared by all of Google Cloud, so a name can be taken by a bucket of
+   * another project, which `readBucket` cannot tell from one of this project it may not read.
+   */
+  projectHasBucket(target: BucketTarget, signal?: AbortSignal): Promise<boolean>;
   /** Every object version (noncurrent included), optionally under one name `prefix`. */
   listObjectVersions(target: BucketTarget, options: { maxResults: number; pageToken?: string; prefix?: string; signal?: AbortSignal }): Promise<{ items: BucketObjectVersion[]; nextPageToken: string | null }>;
   deleteObjectVersion(target: BucketTarget, object: BucketObjectVersion, signal?: AbortSignal): Promise<void>;

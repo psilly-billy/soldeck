@@ -27,6 +27,15 @@ export class FakeBucketsAdapter implements BucketsPort {
     return structuredClone(this.lookup('readBucket', projectId, bucketName, undefined, signal).metadata);
   }
 
+  /** A seeded bucket counts as the project's own when its identity names that project. */
+  async projectHasBucket({ projectId, bucketName }: BucketTarget, signal?: AbortSignal) {
+    this.calls.push({ method: 'projectHasBucket', projectId, bucketName });
+    signal?.throwIfAborted();
+    const failure = this.failures.get('projectHasBucket')?.shift();
+    if (failure) throw failure;
+    return this.buckets.get(bucketName)?.metadata.identity.projectId === projectId;
+  }
+
   async listObjectVersions({ projectId, bucketName }: BucketTarget, { maxResults, pageToken, prefix, signal }: ListOptions) {
     const { objects: all } = this.lookup('listObjectVersions', projectId, bucketName,
       prefix === undefined ? { maxResults, pageToken } : { maxResults, pageToken, prefix }, signal);
