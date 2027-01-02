@@ -147,6 +147,7 @@ Short records of why Soldeck is built the way it is.
 | [ADR 0031](adr/0031-firewall-rules-are-a-setting-of-a-service-with-domains.md) | A service with domains can have firewall rules as a setting: allow or block by address or country and limit requests per address, enforced by one Cloud Armor policy per service on the load balancer |
 | [ADR 0032](adr/0032-caching-is-a-setting-of-a-public-service-with-domains.md) | A Public service with domains can cache its answers with Cloud CDN as a setting, in one of two modes; it is refused with sign-in and with firewall rules, and clearing the cache is an operation |
 | [ADR 0033](adr/0033-a-save-is-checked-against-what-the-change-makes-and-a-deleted-workload-is-forgotten.md) | Save is disabled unless the account holds every permission the change needs, the Admin preset holds the roles Soldeck uses, and a deleted service or job is removed from everything it was attached to |
+| [ADR 0034](adr/0034-a-service-is-copied-to-another-environment-through-that-environments-own-forms.md) | A service is copied to another environment of its application by opening that environment's own forms filled in: the image by digest and the portable settings, under a name of its own, within one project only |
 
 ## Project pages
 

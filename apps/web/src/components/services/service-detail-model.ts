@@ -89,6 +89,12 @@ export interface ServiceDetailProps {
   workspaceSeed?: DetailResourceSeed;
   /** `?action=` of the page URL. `edit` opens the configuration form on arrival. */
   initialAction?: string | null;
+  /**
+   * What "Copy to another environment" needs to know before its dialog opens: whether the service
+   * runs an image, and how many other environments its Application has. Without it the menu has no
+   * such item (a page that could not read it).
+   */
+  copy?: { hasImage: boolean; otherEnvironments: number };
 }
 
 export type ServiceObservation = Omit<ExternalResourceObservation, 'ownership'> & {

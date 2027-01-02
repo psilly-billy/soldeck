@@ -267,6 +267,8 @@ const inputs = (): Record<string, Record<string, unknown>> => ({
   // The Service the walk's traffic Operation belongs to.
   'day2Operations.cancelPendingTrafficOperation': { resourceId: visible.rows['managed_resources: failed service'] },
   'day2Operations.requestCandidateHealthTag': { resourceId: visible.rows['managed_resources: failed service'], enabled: true, input: WALK_TRAFFIC },
+  // A Service to copy onto, so that the Service to copy is what decides how the call ends.
+  serviceCopyPlan: { targetServiceId: visible.rows.managed_resources },
   'day2Operations.requestServiceTrafficUpdate': { input: { ...WALK_TRAFFIC, desiredTraffic: [{ type: 'latest', percent: 100 }] } },
   'day2Operations.requestServiceRollback': { input: { ...WALK_TRAFFIC, mode: 'single_revision', revisionName: 'walked-00001-abc' } },
   'day2Operations.triggerExternalRevisionRollback': { revisionNameInput: 'walked-00001-abc', baseline: WALK_TRAFFIC },

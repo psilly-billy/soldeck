@@ -61,6 +61,12 @@ function stubFetch() {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes('/deployments')) return Response.json({ deployments: [], sources: [] });
+    if (url.includes('/copy-plan')) {
+      return Response.json({
+        source: { environmentId: ENV_ID, environmentName: 'prod', cloudTargetId: PROJECT.id, serviceId: 'svc-1', serviceName: 'checkout-api', image: 'img@sha256:1' },
+        candidates: [], target: null,
+      });
+    }
     if (url.includes('/traffic-controls')) return Response.json({ activeOperations: [] });
     if (url.includes('/observability')) return Response.json({ requestStatus: 'no_data', latencyStatus: 'no_data', revisions: [], entries: [] });
     return Response.json({
@@ -70,7 +76,10 @@ function stubFetch() {
   }));
 }
 
-function renderService(options: { workspace?: Partial<WorkspaceValue>; resource?: WorkspaceResource; initialAction?: string | null; disconnected?: boolean } = {}) {
+function renderService(options: {
+  workspace?: Partial<WorkspaceValue>; resource?: WorkspaceResource; initialAction?: string | null; disconnected?: boolean;
+  copy?: { hasImage: boolean; otherEnvironments: number };
+} = {}) {
   const resource = options.resource ?? makeServiceResource();
   workspaceState.current = makeWorkspace({ resources: [resource], ...options.workspace });
   render(
@@ -88,6 +97,7 @@ function renderService(options: { workspace?: Partial<WorkspaceValue>; resource?
       environment={{ id: ENV_ID, name: 'prod', protectionTier: 'protected', applicationName: 'Checkout' }}
       workspaceSeed={{ origin: 'managed', id: 'svc-1', managed: resource.managed, external: null }}
       initialAction={options.initialAction ?? null}
+      copy={options.copy}
     />,
   );
   return resource;
@@ -171,5 +181,47 @@ describe('Managed Service edited in place', () => {
       fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
       expect(screen.getByRole<HTMLButtonElement>('button', { name: /Edit configuration/ }).disabled).toBe(true);
     }
+  });
+});
+
+describe('"Copy to another environment" in the menu of a Managed Service', () => {
+  test('sits between Edit and Delete and opens the copy dialog, which changes nothing by itself', async () => {
+    renderService({ copy: { hasImage: true, otherEnvironments: 1 } });
+    const menu = await openMenu();
+    const items = menu.getAllByRole('menuitem').map(item => item.textContent);
+    const at = (label: RegExp) => items.findIndex(item => label.test(item ?? ''));
+    expect(at(/^Edit configuration/)).toBeLessThan(at(/^Copy to another environment/));
+    expect(at(/^Copy to another environment/)).toBeLessThan(at(/^Delete service/));
+    const copy = menu.getByRole('menuitem', { name: 'Copy to another environment' });
+    expect(copy.getAttribute('aria-disabled') ?? copy.getAttribute('data-disabled')).toBeNull();
+    await act(async () => { fireEvent.click(copy); });
+    expect(await screen.findByRole('heading', { name: 'Copy checkout-api to another environment' })).toBeTruthy();
+    expect(workspaceState.current.openForm).not.toHaveBeenCalled();
+    expect(workspaceState.current.saveResource).not.toHaveBeenCalled();
+  });
+
+  test('is disabled with the reason when nothing runs yet, when there is no other environment, and when the project is disconnected', async () => {
+    const cases = [
+      { copy: { hasImage: false, otherEnvironments: 2 }, reason: 'This service has no image running yet. Deploy an image first.' },
+      { copy: { hasImage: true, otherEnvironments: 0 }, reason: 'This application has no other environment. Create one first.' },
+      { copy: { hasImage: true, otherEnvironments: 2 }, disconnected: true, reason: 'Reconnect this project to change its resources.' },
+    ];
+    for (const scenario of cases) {
+      cleanup();
+      renderService({ copy: scenario.copy, disconnected: scenario.disconnected });
+      const menu = await openMenu();
+      const copy = menu.getByRole('menuitem', { name: /Copy to another environment/ });
+      expect(copy.getAttribute('aria-disabled') ?? copy.getAttribute('data-disabled')).not.toBeNull();
+      expect(copy.textContent).toContain(scenario.reason);
+      fireEvent.click(copy);
+      expect(screen.queryByRole('heading', { name: /to another environment/ })).toBeNull();
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    }
+  });
+
+  test('is left out when the page could not read what a copy needs', async () => {
+    renderService();
+    const menu = await openMenu();
+    expect(menu.queryByRole('menuitem', { name: /Copy to another environment/ })).toBeNull();
   });
 });

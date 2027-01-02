@@ -941,6 +941,7 @@ export * from './drift-review';
 export * from './migrations/003-external-resources';
 export * from './managed-resources';
 export * from './managed-extras';
+export * from './service-copy';
 export * from './migrations/004-managed-services-and-plans';
 export * from './audit-log';
 export * from './billing';
