@@ -146,6 +146,13 @@ describe('BucketDetailView observation & resilience', () => {
     expect(screen.getByRole('heading', { name: 'Danger zone' })).toBeTruthy();
   });
 
+  it('says a bucket whose create failed was not created, not that it is still being made', () => {
+    vi.stubGlobal('fetch', vi.fn());
+    render(<BucketDetailView initialDetail={{ ...baseDetail, origin: 'managed', provisioned: false, lastKnownStatus: 'failed' }} />);
+    expect(screen.getByText('Not created in Google Cloud')).toBeTruthy();
+    expect(screen.queryByText('Not provisioned in GCP yet')).toBeNull();
+  });
+
   it('uses contextEnvironmentId for external bucket breadcrumb and keeps a refused danger zone read-only', () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(truncatedObservation)));
     render(
