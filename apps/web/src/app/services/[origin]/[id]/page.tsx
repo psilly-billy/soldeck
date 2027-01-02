@@ -9,7 +9,7 @@ import { cacheForActor } from '@/lib/cached-actor';
 import { formatResourceTitle, PLAIN_TITLE_METADATA } from '@/lib/page-titles';
 import { readServerSensitivePreferences } from '@/lib/sensitive-server';
 import { workspaceHref } from '@/lib/workspace-urls';
-import { adoptionSummaryForReader, dependenciesForReader } from '@soldeck/db';
+import { adoptionSummaryForReader, dependenciesForReader, serviceCopyPlan } from '@soldeck/db';
 import { getRuntime } from '../../../../runtime';
 import { loadServicePageDeployments } from '../../../../service-page-deployments';
 import { resolvePageAuth } from '../../../../server-auth';
@@ -234,6 +234,11 @@ export default async function ServiceDetailPage({
       ? null
       : await loadResourceWorkspace(auth.actor, { kind: 'service', origin: 'managed', id: row.id });
     const workspace = loaded?.status === 'ok' ? loaded : null;
+    // For the "Copy to another environment" menu item: a read that fails leaves the item out, and the page still opens.
+    const copy = workspace
+      ? await serviceCopyPlan(pool, auth.actor, row.environmentId, row.id)
+        .then(plan => ({ hasImage: plan.source.image !== null, otherEnvironments: plan.candidates.length }), () => undefined)
+      : undefined;
 
     const detail = (
         <ServiceDetail
@@ -266,6 +271,7 @@ export default async function ServiceDetailPage({
           initialTab={initialTab}
           initialAction={initialAction}
           workspaceSeed={workspace?.seed}
+          copy={copy}
         />
     );
 

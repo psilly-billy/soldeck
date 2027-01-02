@@ -21,7 +21,7 @@ Why it exists, in the author's words: [Why I built Soldeck](https://psilly-billy
   - you want to edit the configuration of existing resources Soldeck did not create (existing resources stay read-only; only Cloud Run services can be taken over);
   - you need compliance controls such as customer-managed encryption keys or regional secret replication (there are no customer-managed keys, and secrets are replicated automatically by Google);
   - you are happy with the Google Cloud console, plain OpenTofu or Terraform, or a hosted platform such as Render or Railway, or need resources outside the list below.
-- **Release status:** Soldeck is in public alpha (newest release: [`v0.1.0-alpha.8`](https://github.com/psilly-billy/soldeck/releases)). Read the [known limits](docs/known-limits.md) first.
+- **Release status:** Soldeck is in public alpha (newest release: [`v0.1.0-alpha.9`](https://github.com/psilly-billy/soldeck/releases)). Read the [known limits](docs/known-limits.md) first.
 
 ## What Soldeck manages
 
@@ -55,6 +55,7 @@ Everything in this list works today. Each line links to its guide.
 
 - Deploys a service (1 to 8 vCPU, up to 32Gi memory) from a container image (Artifact Registry, or a public image from Docker Hub, ghcr.io or quay.io, by tag or digest), or from a GitHub repository that Cloud Build builds for you. [Guide](docs/services.md)
 - Deploys again when you push to a branch. [Guide](docs/github-deploys.md)
+- Copies a service to another environment of the same application: the same image by digest and the same settings, through that environment's own forms. [Guide](docs/services.md#copy-a-service-to-another-environment)
 - Splits traffic between revisions (deployed versions of a service), sends all traffic to one, and rolls back. [Guide](docs/services.md#deploy-history-traffic-and-rollback)
 - Lets services call each other in the same environment, including **Internal** services over the environment's private network and private Cloud DNS zone for `run.app`. [Guide](docs/services.md#services-that-may-call-it)
 - Gives a service your own domains over HTTPS, through a load balancer Soldeck creates for the environment (any region, with **Only answer on these domains** to close the `run.app` address to the internet), or with Cloud Run's direct domain mapping where Google offers it, with optional Google Cloud Armor firewall rules (allow or block by address range or country, plus per-address rate limiting) or Google Cloud CDN caching (with one-click cache clear). [Domains](docs/services.md#custom-domains) · [Firewall rules](docs/services.md#firewall-rules) · [Caching](docs/services.md#caching)
@@ -120,10 +121,10 @@ You need [Git](https://git-scm.com/downloads), [Node.js 24](https://nodejs.org/e
 ```sh
 git clone https://github.com/psilly-billy/soldeck.git soldeck
 cd soldeck
-git checkout v0.1.0-alpha.8
+git checkout v0.1.0-alpha.9
 ```
 
-Replace `v0.1.0-alpha.8` with the newest release on the [releases page](https://github.com/psilly-billy/soldeck/releases) so you do not run unreleased code from `main`. Checking out a tag leaves you on a detached HEAD, which Soldeck handles. To check the tag's signature first, run `git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag v0.1.0-alpha.8` (see [Upgrade Soldeck](docs/upgrading.md#3-get-the-new-version)).
+Replace `v0.1.0-alpha.9` with the newest release on the [releases page](https://github.com/psilly-billy/soldeck/releases) so you do not run unreleased code from `main`. Checking out a tag leaves you on a detached HEAD, which Soldeck handles. To check the tag's signature first, run `git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag v0.1.0-alpha.9` (see [Upgrade Soldeck](docs/upgrading.md#3-get-the-new-version)).
 
 ```sh
 # Windows

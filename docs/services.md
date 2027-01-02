@@ -26,6 +26,7 @@ A **managed service** is a Cloud Run service Soldeck created. An **external serv
 | Cache answers close to visitors on your domains | [Caching](#caching) |
 | Read logs and metrics | [Logs and metrics](#logs-and-metrics) |
 | Edit or delete the service | [Edit or delete a service](#edit-or-delete-a-service) |
+| Run what works in one environment in another | [Copy a service to another environment](#copy-a-service-to-another-environment) |
 | Keep old images from piling up | [Image cleanup](#image-cleanup) |
 | Fix a failed deploy | [What can go wrong](#what-can-go-wrong) |
 
@@ -278,6 +279,30 @@ To get an email when a managed service stops answering, returns server errors or
 - **Edit**: on a managed service, open **Settings** (or the row menu in **Resources**) and choose **Edit configuration** (needs `run.services.update`). Saving prepares a change preview. It names every variable it adds, changes or removes, and anything changed outside Soldeck it would undo. Whether it waits for you depends on the environment; see [Safety and permissions](safety-and-permissions.md).
 - **Delete**: open **Settings** and choose **Delete service…** (also in the menu; needs `run.services.delete`). Soldeck deletes the service and all its revisions, and removes it from any secrets, databases, buckets, caller lists, topics and alerts it was attached to so a new service with the same name gets nothing. On a Protected environment it waits for typed approval in **Activity**.
 - An **adopted** service keeps its configuration in Google Cloud: you cannot edit or delete it from Soldeck. Use **Release ownership** to stop tracking it. For an external service, see [Existing resources](existing-resources.md).
+
+## Copy a service to another environment
+
+When a service works in one environment (say `dev`), you can run the same image with the same settings in another environment of the same application (say `prod`) without typing everything again.
+
+1. Open the service, open its menu and choose **Copy to another environment**. The item is disabled, with the reason, while the service has no image running yet or the application has no other environment. An adopted or external service does not have it: Soldeck has no settings of its own to copy for those.
+2. Choose the environment. An environment in another Google Cloud project is listed but cannot be chosen: copying between projects is not supported yet. An environment that is being deleted cannot be chosen either.
+3. Under **Copy onto**, choose a service of that environment, or **A new service**. Google Cloud uses a service name once per project and region, so two environments of one project cannot both have a service called `api`. The copy therefore gets a name of its own: Soldeck proposes one with the environment in it (`api-dev` becomes `api-prod`, `api` becomes `api-prod`) and picks the service that already has that name when there is one. You can change the name of a new service in the form.
+4. Read the summary. It shows the image that will run, named by its digest (`...@sha256:...`), so the other environment runs exactly what runs here even if a tag such as `latest` has moved since. For a new service it lists the settings it starts with. For a service that exists it lists only the settings that differ: the value there now and the value after the copy.
+5. Choose **Continue**. Soldeck opens the other environment with a panel named **Copying `api-dev` from `dev`** and one step for each thing to do. Each step opens the usual form of that environment, filled in, and is marked **Done** once you sent it:
+   - a new service: the deploy form with the image and the settings. If **CPU always allocated** is on in the source, a second step turns it on once the new service is set up, because the deploy form has no field for it;
+   - a service that exists: **Update settings** opens the service form when settings differ, then **Deploy image** opens the deploy form when the image differs;
+   - when nothing differs, the panel says so and offers no step.
+
+Nothing changes until you save or deploy in those forms. Previews, approval, typed confirmation on a Protected environment and permission checks are the same as for a change you make by hand.
+
+**What is copied:** the image, port, CPU, memory, maximum concurrency, request timeout, CPU always allocated, minimum and maximum instances, and **Who can reach it**. These are the settings the service runs with now. A setting you saved here whose change has not been applied yet is not copied.
+
+**What is not copied:**
+
+- Environment variables are copied with their values only into a new service, because it has none. Check each value: it may point at something of the other environment. A service that exists keeps its own variables.
+- Never copied: domains, firewall rules, caching, services that may call it, attached secrets, databases, buckets and topics, alerts, and the Git source. Set these up in the target environment.
+
+The copy is a one-time action. The two services are not linked afterwards: a later deploy or change in one environment does nothing in the other. If you reload the page in the middle of a new service's steps, the panel compares with the service that now exists and shows what is left.
 
 ## Image cleanup
 
