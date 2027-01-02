@@ -220,12 +220,15 @@ function BucketDetailBody({
     },
   ];
 
+  const neverCreated = !detail.provisioned && detail.lastKnownStatus === 'failed';
   const unavailable = detail.disconnected || !detail.provisioned ? (
     <DetailEmptyState
-      title={detail.disconnected ? 'Live data is turned off' : 'Not provisioned in GCP yet'}
+      title={detail.disconnected ? 'Live data is turned off' : neverCreated ? 'Not created in Google Cloud' : 'Not provisioned in GCP yet'}
       cause={detail.disconnected
         ? 'Live GCP observation and bucket changes are turned off while this project is disconnected.'
-        : 'This Managed bucket has not finished provisioning in GCP, so live metadata is not available yet.'}
+        : neverCreated
+          ? 'The change that would create this bucket failed, so there is nothing to show. Open Activity to see why, then edit it and try again, or delete it.'
+          : 'This Managed bucket has not finished provisioning in GCP, so live metadata is not available yet.'}
     />
   ) : undefined;
 

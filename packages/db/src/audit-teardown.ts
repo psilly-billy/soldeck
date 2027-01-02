@@ -34,7 +34,7 @@ import {
  * "could not be listed", so a teardown that deletes buckets is still asked about them.
  */
 export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string | ActorContext,
-  ports: { bucketsPort?: Pick<BucketsPort, 'listObjectVersions'> } = {}) {
+  ports: { bucketsPort?: Pick<BucketsPort, 'listObjectVersions'> & Partial<Pick<BucketsPort, 'projectHasBucket'>> } = {}) {
   const organizationId = typeof scope === 'string' ? scope : scope.organizationId;
   const actorName = typeof scope === 'string' ? 'local operator' : scope.actor;
   /** Requests (a signed-in actor) answer `waiting_for_change`; internal callers wait as before. */

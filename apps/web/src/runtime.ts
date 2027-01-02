@@ -270,8 +270,15 @@ export async function getApplicationDeletionsRuntime(actor: ActorContext) {
   return applicationDeletions(pool, boss, actor, {
     // A cheap live look, as the signed-in account: the first page of object versions.
     bucketObjects: async target => {
-      const page = await bucketPort.listObjectVersions(target, { maxResults: 100 });
-      return { count: page.items.length, more: page.nextPageToken !== null };
+      try {
+        const page = await bucketPort.listObjectVersions(target, { maxResults: 100 });
+        return { count: page.items.length, more: page.nextPageToken !== null };
+      } catch (error) {
+        // The project holds no bucket of this name (a create Google refused because the name is
+        // another project's): no file of this project goes with the deletion.
+        if (await bucketPort.projectHasBucket(target).then(has => !has, () => false)) return { count: 0, more: false };
+        throw error;
+      }
     },
   });
 }

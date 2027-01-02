@@ -43,7 +43,7 @@ export const APPLICATION_DELETION_KIND_ORDER: readonly ApplicationDeletionItemKi
  * from its records. `domains` and `firewall`: whether one of its services answers on domains, or has
  * firewall rules for them.
  */
-export function deletedWithResources(kinds: readonly ApplicationDeletionItemKind[], has: { domains: boolean; firewall: boolean }): string[] {
+export function deletedWithResources(kinds: readonly ApplicationDeletionItemKind[], has: { domains: boolean; firewall: boolean; privateCalls?: boolean }): string[] {
   return [
     ...(kinds.includes('service') || kinds.includes('job') ? [
       'The service accounts Soldeck created for these services and jobs',
@@ -55,6 +55,8 @@ export function deletedWithResources(kinds: readonly ApplicationDeletionItemKind
     // The services' domains are served by one load balancer per environment (main.tf); it goes with them.
     ...(has.domains ? ['The load balancer that serves their domains, with its address, certificates and caching'] : []),
     ...(has.firewall ? ['The firewall rules of their domains'] : []),
+    // Callers reach an Internal service through a private network and a private DNS zone for run.app.
+    ...(has.privateCalls ? ['The private network and private DNS zone that carry calls to their Internal services'] : []),
     ...(kinds.includes('topic') ? ['The subscriptions of their topics'] : []),
     ...(kinds.includes('alert') ? ['The uptime checks and email notification channels of their alerts'] : []),
   ];

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Tearing down an environment, or deleting its application, no longer asks you to confirm "Soldeck could not list the files" for a bucket that was never created because its name belongs to a bucket in another Google Cloud project.
+- **Delete application** now names the private network and private DNS zone of calls to Internal services among what is also deleted.
+- The page of a bucket whose create failed now says "Not created in Google Cloud" and what to do next. Before, it said the bucket had not finished provisioning.
+
 - A new bucket whose name is already used by a bucket in another Google Cloud project is now refused when you save it, and the message says to choose another name. Before, the change was approved, failed in Google Cloud and left a bucket that Soldeck could neither create nor delete.
 - A bucket left behind by such a failed create can now be deleted. When Soldeck never created the bucket and the project has no bucket of that name, deleting it removes Soldeck's record and changes nothing in Google Cloud. Before, it stopped with "Soldeck could not check the bucket's retention policy".
 - A change that Google Cloud refused because a name is taken now says so ("that name is already used by a bucket somewhere else in Google Cloud" or "something with that name already exists"). Before, it said Google Cloud was still busy with another change.
