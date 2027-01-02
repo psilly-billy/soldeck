@@ -14,12 +14,21 @@ export interface CountedBucket {
   objects: BucketObjectCount;
 }
 
-/** Counts the files of each bucket, all at once. */
-export async function countBuckets(port: Pick<BucketsPort, 'listObjectVersions'>, projectId: string,
-  bucketNames: readonly string[], signal?: AbortSignal): Promise<CountedBucket[]> {
-  return Promise.all(bucketNames.map(async bucketName => ({
-    bucketName, objects: await countBucketObjects(port, { projectId, bucketName }, { signal }),
-  })));
+/**
+ * Counts the files of each bucket, all at once. A bucket whose files cannot be listed and that the
+ * project does not hold counts as missing: the name belongs to a bucket somewhere else in Google
+ * Cloud (a create Google refused), so deleting Soldeck's record deletes no file of this project.
+ */
+export async function countBuckets(port: Pick<BucketsPort, 'listObjectVersions'> & Partial<Pick<BucketsPort, 'projectHasBucket'>>,
+  projectId: string, bucketNames: readonly string[], signal?: AbortSignal): Promise<CountedBucket[]> {
+  return Promise.all(bucketNames.map(async bucketName => {
+    const objects = await countBucketObjects(port, { projectId, bucketName }, { signal });
+    if (objects.status === 'unavailable' && port.projectHasBucket
+      && await port.projectHasBucket({ projectId, bucketName }, signal).then(has => !has, () => false)) {
+      return { bucketName, objects: { status: 'missing' as const } };
+    }
+    return { bucketName, objects };
+  }));
 }
 
 /** What the deletion does to one bucket's files, or null when it holds none. */

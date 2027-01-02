@@ -99,6 +99,14 @@ describe('a teardown that deletes buckets asks how many files go with them', () 
       + 'so it cannot say how many there are; every file in it is deleted too.');
   });
 
+  it('asks nothing about a bucket the project does not hold, whose name is another project\'s', async () => {
+    const environmentId = await environmentWithBuckets('taken', ['tb-taken']);
+    // Another project's bucket: listing its files is refused, and this project's list does not have it.
+    bucketsPort.seedBucket({ ...bucketMetadata('tb-taken'), identity: { ...bucketMetadata('tb-taken').identity, projectId: 'someone-else' } });
+    bucketsPort.failures.set('listObjectVersions', [new BucketError('provider_permission_denied', 'Cloud Storage refused this for your Google account.', 403)]);
+    expect((await requestEnvironmentTeardown(environmentId, service, post({ confirmOverrides: ['permanent_delete'] }))).status).toBe(202);
+  });
+
   it('counts again when a teardown that waited is confirmed, and asks with the new number', async () => {
     const environmentId = await environmentWithBuckets('waited', ['tb-waited']);
     seed('tb-waited', 0);

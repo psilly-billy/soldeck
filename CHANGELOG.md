@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- A service Soldeck created now has **Copy to another environment** in its menu. Choose another environment of the same application and Soldeck shows what would be copied (the image that runs now, named by its digest, and the port, CPU, memory, scaling and who can reach it), then opens that environment with its usual forms filled in. Nothing changes until you save or deploy there. Copying between Google Cloud projects is not supported yet. See [Copy a service to another environment](docs/services.md#copy-a-service-to-another-environment).
+- Deleting an environment, and image cleanup, now keep an image that a new service in another environment is still waiting to start with. Before, such an image was only kept once the service was set up.
+- Tearing down an environment, or deleting its application, no longer asks you to confirm "Soldeck could not list the files" for a bucket that was never created because its name belongs to a bucket in another Google Cloud project.
+- **Delete application** now names the private network and private DNS zone of calls to Internal services among what is also deleted.
+- The page of a bucket whose create failed now says "Not created in Google Cloud" and what to do next. Before, it said the bucket had not finished provisioning.
+
 ## 0.1.0-alpha.9 — 2027-01-01
 
 `0.1.0-alpha.8` was tagged but never published: this release holds everything listed under it below, plus the fixes here. Coming from `0.1.0-alpha.7`, Soldeck backs up its database automatically before applying four database migrations (schema version 65 to 69). Coming from `0.1.0-alpha.8`, there is no database migration.

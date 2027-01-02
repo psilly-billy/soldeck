@@ -65,6 +65,7 @@ interface ScopeResource {
   hasSchedule: boolean;
   hasDomains: boolean;
   hasFirewall: boolean;
+  hasPrivateCalls: boolean;
 }
 
 interface ScopeEnvironment {
@@ -211,7 +212,8 @@ async function loadScope(
       coalesce(mr.applied_spec->'deletionProtection' = 'true'::jsonb, false) AS "deletionProtected",
       (mr.resource_type = 'job' AND mr.applied_spec->>'schedule' IS NOT NULL) AS "hasSchedule",
       (mr.resource_type = 'service' AND jsonb_typeof(mr.applied_spec->'domains') = 'array' AND mr.applied_spec->'domains' <> '[]') AS "hasDomains",
-      (mr.resource_type = 'service' AND jsonb_typeof(mr.applied_spec->'firewall') = 'object') AS "hasFirewall"
+      (mr.resource_type = 'service' AND jsonb_typeof(mr.applied_spec->'firewall') = 'object') AS "hasFirewall",
+      (mr.resource_type = 'service' AND mr.applied_spec->>'ingress' = 'private' AND jsonb_typeof(mr.applied_spec->'invokers') = 'array' AND mr.applied_spec->'invokers' <> '[]') AS "hasPrivateCalls"
     FROM managed_resources mr
     WHERE mr.organization_id = $1 AND mr.environment_id = ANY($2::uuid[])
       AND ((${LIVE_MANAGED}) OR (${LIVE_ADOPTED}))
@@ -319,7 +321,7 @@ function previewEnvironment(environment: ScopeEnvironment): ApplicationDeletionP
     } : null,
     alsoDeleted: environment.hasCloudResources ? [
       ...deletedWithResources(items.map(item => item.kind),
-        { domains: managed.some(resource => resource.hasDomains), firewall: managed.some(resource => resource.hasFirewall) }),
+        { domains: managed.some(resource => resource.hasDomains), firewall: managed.some(resource => resource.hasFirewall), privateCalls: managed.some(resource => resource.hasPrivateCalls) }),
       `Soldeck's records of ${environment.name} in the project's records bucket`,
     ] : [],
     // Deleting a database Soldeck created also removes the private service connection of the

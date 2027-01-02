@@ -147,8 +147,9 @@ test('the connection check stores what the account can do and records only its o
       .toMatchObject({ status: 'healthy', diagnostics: ['Databases: view only.'] });
 
     // The answer is kept for the page (account_project_access), under the signed-in account.
-    const stored = await listProjectAccess(fresh.pool, 'you@example.com');
-    expect(stored.find(entry => entry.projectId === 'access-check-dev')).toMatchObject({ level: access.level, granted: access.granted });
+    // The worker stores it after the project's status, so it may land a moment later.
+    await expect.poll(async () => (await listProjectAccess(fresh.pool, 'you@example.com')).find(entry => entry.projectId === 'access-check-dev'),
+      { timeout: WAIT_TIME_MS }).toMatchObject({ level: access.level, granted: access.granted });
 
     const audit = (await fresh.targets.auditLog()).filter(entry => entry.cloudTargetId === target.id);
     expect(audit.find(entry => entry.action === 'verification_requested')!.details).toEqual({ verificationId: expect.any(String) });
