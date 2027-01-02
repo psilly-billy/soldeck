@@ -28,6 +28,7 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ActivityTab } from './activity-tab';
 import { AgentProposalsSection } from './agent-proposals';
+import { ServiceCopySection } from './service-copy';
 import { ApiProposalsNotice } from './api-proposals';
 import { ApisTab } from './apis-tab';
 import { BillingTab } from './billing-tab';
@@ -418,6 +419,7 @@ function WorkspaceBody({
 
         <LiveActivityBar />
 
+        {!isProject && <ServiceCopySection disconnected={disconnected} />}
         {!isProject && <AgentProposalsSection disconnected={disconnected} />}
         {/* Proposals to turn on an API are about the project: they show on its APIs page, and everywhere else as one line. */}
         {!(isProject && tab === 'apis') && (

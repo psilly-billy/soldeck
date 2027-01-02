@@ -161,6 +161,14 @@ function escapeSqlLike(value: string): string {
   return value.replace(/[\\%_]/g, '\\$&');
 }
 
+/**
+ * The images of Soldeck's repository that something outside the torn-down Environment names, which
+ * the teardown therefore keeps: every deployment of another Environment, and every first image a
+ * new service of another Environment still waits to deploy. Such a first image has no deployment
+ * yet (the service is set up first, which may wait for approval), and it can be an image this
+ * Environment built: a service copied to another environment runs the image of the one it was
+ * copied from.
+ */
 export async function findOtherEnvironmentImageDigests(
   pool: Pool,
   organizationId: string,
@@ -183,7 +191,15 @@ export async function findOtherEnvironmentImageDigests(
        AND (
          (d.image IS NOT NULL AND d.image LIKE ANY($3::text[]))
          OR (d.source_config->>'image' IS NOT NULL AND d.source_config->>'image' LIKE ANY($3::text[]))
-       )`,
+       )
+     UNION
+     SELECT sc.github_deploy->>'image', NULL
+     FROM structural_changes sc
+     WHERE NOT (sc.organization_id = $1 AND sc.environment_id = $2)
+       AND sc.github_deploy->>'kind' = 'image'
+       AND sc.status <> 'discarded'
+       AND NOT (sc.github_deploy ? 'ended')
+       AND sc.github_deploy->>'image' LIKE ANY($3::text[])`,
     [organizationId, environmentId, patterns],
   );
 

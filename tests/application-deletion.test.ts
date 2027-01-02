@@ -323,10 +323,11 @@ describe('Deleting an Application removes everything it has in Google Cloud, the
     await addResource(dev.id, 'service', 'web', { domains: ['shop.example.com'], firewall: { allow: [] } });
     await addResource(dev.id, 'topic', 'orders');
     await addResource(dev.id, 'alert', 'web-down');
+    await addResource(dev.id, 'service', 'api', { ingress: 'private', invokers: ['web'] });
     const seen = await preview(app.id);
     const [devPreview] = seen.environments;
     expect(devPreview.groups).toEqual([
-      { kind: 'service', count: 1, names: ['web'] },
+      { kind: 'service', count: 2, names: ['api', 'web'] },
       { kind: 'topic', count: 1, names: ['orders'] },
       { kind: 'alert', count: 1, names: ['web-down'] },
     ]);
@@ -337,12 +338,13 @@ describe('Deleting an Application removes everything it has in Google Cloud, the
       'The uploaded source archives of their builds',
       'The load balancer that serves their domains, with its address, certificates and caching',
       'The firewall rules of their domains',
+      'The private network and private DNS zone that carry calls to their Internal services',
       'The subscriptions of their topics',
       'The uptime checks and email notification channels of their alerts',
       "Soldeck's records of dev in the project's records bucket",
     ]);
-    expect(seen.totals).toEqual({ environments: 1, resources: 3, byKind: { service: 1, topic: 1, alert: 1 } });
-    expect(seen.warnings[0].message).toBe(`Deleting ${app.name} deletes 1 service, 1 topic and 1 alert from Google Cloud, `
+    expect(seen.totals).toEqual({ environments: 1, resources: 4, byKind: { service: 2, topic: 1, alert: 1 } });
+    expect(seen.warnings[0].message).toBe(`Deleting ${app.name} deletes 2 services, 1 topic and 1 alert from Google Cloud, `
       + 'then removes the application and its 1 environment from Soldeck. It cannot be undone.');
   });
 

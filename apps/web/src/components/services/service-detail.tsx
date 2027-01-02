@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Pencil, Trash2 } from 'lucide-react';
+import { Copy, Pencil, Trash2 } from 'lucide-react';
+import { COPY_NO_ENVIRONMENT_REASON, COPY_NO_IMAGE_REASON, COPY_SERVICE_LABEL } from '@soldeck/core';
 import {
-  ResourceConfigurationSettings, ResourceDeleteAction, structuralActionReason, useStructuralMenuItems, useWorkspaceGate,
+  DISCONNECTED_REASON, ResourceConfigurationSettings, ResourceDeleteAction, structuralActionReason, useStructuralMenuItems, useWorkspaceGate,
 } from '@/components/resource-detail/resource-settings';
 import { useProjectAccess } from '@/components/project-access';
 import { useDetailResource, type DetailResourceSeed } from '@/components/resource-detail/resource-workspace';
@@ -21,6 +22,7 @@ import { deleteActionLabel } from '@/components/workspace/model';
 import { Panel } from '@/components/workspace/primitives';
 import { WatchedResourceAlertsPanel } from '@/components/alerts/watched-resource-alerts';
 import type { ServiceDetailProps, ServiceStructuralControls } from './service-detail-model';
+import { CopyServiceDialog } from './copy-service-dialog';
 import { ServiceDetailBody } from './service-detail-body';
 export {
   type ServiceDeploymentSummary, type ServiceDetailProps, resolveServiceTab, servingSettingsNote,
@@ -47,6 +49,19 @@ function ManagedServiceDetail(props: ServiceDetailProps & { workspaceSeed: Detai
   const { loading: accessLoading } = useProjectAccess({ cloudTargetId: target.id, project: target.displayName || target.projectId });
   const disconnected = props.disconnected;
   const structuralItems = useStructuralMenuItems(resource ?? EMPTY_RESOURCE, disconnected);
+  const [copyOpen, setCopyOpen] = useState(false);
+  // Copying only reads here: what it changes is saved in the other environment, whose own forms check the permissions.
+  const copyReason = !props.copy ? null
+    : disconnected ? DISCONNECTED_REASON
+    : !props.copy.hasImage ? COPY_NO_IMAGE_REASON
+      : props.copy.otherEnvironments === 0 ? COPY_NO_ENVIRONMENT_REASON : null;
+  const menuItems = props.copy && props.environment
+    ? [
+      ...structuralItems.filter(item => !item.destructive),
+      { key: 'copy', label: COPY_SERVICE_LABEL, icon: Copy, disabled: copyReason !== null, reason: copyReason, onSelect: () => setCopyOpen(true) },
+      ...structuralItems.filter(item => item.destructive),
+    ]
+    : structuralItems;
 
   // `?action=edit` opens the configuration form once, on arrival, when editing is allowed.
   const actionHandled = useRef(false);
@@ -72,7 +87,7 @@ function ManagedServiceDetail(props: ServiceDetailProps & { workspaceSeed: Detai
     <ServiceDetailBody
       {...props}
       structural={{
-        menuItems: structuralItems,
+        menuItems,
         topicSpecs,
         alertsPanel: (
           <WatchedResourceAlertsPanel
@@ -102,6 +117,10 @@ function ManagedServiceDetail(props: ServiceDetailProps & { workspaceSeed: Detai
             <ResourceFormSheet />
             <RemoveResourceDialog />
             <Toaster />
+            {props.copy && props.environment && (
+              <CopyServiceDialog open={copyOpen} onOpenChange={setCopyOpen} sourceEnvironmentId={props.environment.id}
+                serviceId={props.resourceId} serviceName={props.serviceName} />
+            )}
           </>
         ),
       }}

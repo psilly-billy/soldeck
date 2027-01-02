@@ -67,6 +67,9 @@ export async function imageCleanupForRepository(db: Pool | PoolClient, projectId
  * - in any project: deploys that are active or not finished, changes not finished, and the specs
  *   of resources Soldeck manages, that name an image of this repository (an Environment in another
  *   project may deploy one).
+ * A change not finished includes the first image it carries for a new service (`github_deploy`):
+ * that image has no deployment until the service is set up, and it may be one another service's
+ * package holds (a service copied to another environment starts from the image of its source).
  */
 export async function imageCleanupReferences(db: Pool | PoolClient, projectId: string, region: string): Promise<string[]> {
   const host = `${region}-docker.pkg.dev/${projectId}/%`;
@@ -83,12 +86,12 @@ export async function imageCleanupReferences(db: Pool | PoolClient, projectId: s
      JOIN cloud_targets ct ON (ct.organization_id, ct.id) = (o.organization_id, o.cloud_target_id)
      WHERE ct.project_id = $1 AND o.status NOT IN ('succeeded', 'failed', 'cancelled', 'expired', 'discarded')
      UNION ALL
-     SELECT concat_ws(' ', sc.diff_summary::text, sc.plan_output)
+     SELECT concat_ws(' ', sc.diff_summary::text, sc.plan_output, sc.github_deploy::text)
      FROM structural_changes sc
      JOIN environments e ON (e.organization_id, e.id) = (sc.organization_id, sc.environment_id)
      JOIN cloud_targets ct ON (ct.organization_id, ct.id) = (e.organization_id, e.cloud_target_id)
      WHERE sc.status NOT IN ('succeeded', 'failed', 'discarded')
-       AND (ct.project_id = $1 OR concat_ws(' ', sc.diff_summary::text, sc.plan_output) LIKE '%' || $3)
+       AND (ct.project_id = $1 OR concat_ws(' ', sc.diff_summary::text, sc.plan_output, sc.github_deploy::text) LIKE '%' || $3)
      UNION ALL
      SELECT concat_ws(' ', mr.spec::text, mr.applied_spec::text)
      FROM managed_resources mr
